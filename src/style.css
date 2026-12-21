@@ -1185,8 +1185,7 @@ aside h3 {
 }
 .score.solo .staff.dim,
 .score.solo.left .staves span:first-child,
-.score.solo.right .staves span:last-child,
-.legend span[hidden] {
+.score.solo.right .staves span:last-child {
   display: none;
 }
 .score.solo .staves {
@@ -1198,4 +1197,75 @@ aside h3 {
 }
 .score.solo .staff:has(.digits span:nth-child(4)) {
   font-size: 0.72em;
+}
+
+.legend .teacher-tag:nth-of-type(1)::before {
+  background: #ffda99;
+}
+.legend .player-tag:nth-of-type(2)::before {
+  background: #ad80ff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px #f4eaff;
+}
+.key.played:not(.active) {
+  background: linear-gradient(#675697, #c6b1ff 57%, #c0a4ff 90%, #7750bb 91%);
+  color: #362461;
+}
+.key.black.played:not(.active) {
+  background: linear-gradient(#32195d, #9d71ed 85%, #5b3d98 86%);
+}
+.key.played {
+  box-shadow:
+    inset 0 -4px #a07aff,
+    0 0 10px #a77aff77;
+}
+.player-layer {
+  position: absolute;
+  inset: 4px 0 29%;
+  pointer-events: none;
+  z-index: 4;
+}
+.player-layer i {
+  position: absolute;
+  top: 13%;
+  transform: translate(-50%, -50%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #8945f3;
+  border: 1.5px solid white;
+  box-shadow:
+    0 0 0 1px #51268e88,
+    0 1px 7px #48207988;
+}
+.player-layer .accidental {
+  top: 29%;
+}
+.player-layer b {
+  position: absolute;
+  top: calc(100% + 6px);
+  background: #493174;
+  color: #f8f4ff;
+  border: 1px solid #b89af6;
+  border-radius: 7px;
+  font: 600 12px system-ui;
+  padding: 2px 7px;
+}
+.player-layer .higher {
+  right: 0;
+}
+.player-layer .lower {
+  left: 0;
+}
+@media (max-width: 580px) {
+  .stagebar:has(.player-tag) .legend {
+    display: flex;
+    white-space: nowrap;
+  }
+  .stagebar:has(.player-tag) {
+    height: auto;
+    min-height: 48px;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-block: 5px;
+  }
 }

@@ -90,6 +90,43 @@ try {
   await p.getByRole('button', { name: '跟弹', exact: true }).click()
   await p.getByTitle('重练').click()
   console.log('PASS: MIDI note-on fills the hold bar, note-off freezes early release')
+  const speed = p.getByLabel('示范倍速')
+  await speed.selectOption('0.125')
+  await p.locator('.preview').click()
+  const demoKey = p.locator('.key.active[aria-label="C4"]')
+  await demoKey.waitFor({ timeout: 2000 })
+  const fingers = await p.locator('.hands').getAttribute('data-pose')
+  for (const n of [60, 63, 67]) send([9, n, 86])
+  await p.waitForFunction(() => document.querySelectorAll('.player-layer i').length === 3)
+  assert.equal(await p.locator('.played.active').count(), 1)
+  assert.equal(await p.locator('.played.black').count(), 1)
+  assert.equal(await p.locator('.key.active').count(), 1)
+  assert.equal(await p.locator('.hands').getAttribute('data-pose'), fingers)
+  const offsets = await p.locator('.player-layer i').evaluateAll((dots) =>
+    dots.map((dot) => {
+      const a = dot.getBoundingClientRect()
+      const b = document
+        .querySelector('button[aria-label="' + dot.dataset.note + '"]')
+        .getBoundingClientRect()
+      return Math.abs(a.x + a.width / 2 - b.x - b.width / 2)
+    }),
+  )
+  assert.ok(offsets.every((x) => x < 1))
+  await p.screenshot({ path: '.test/live-demo.png' })
+  send([8, 60, 0])
+  await p.waitForFunction(() => document.querySelectorAll('.played').length === 2)
+  assert.equal(await demoKey.count(), 1)
+  for (const n of [30, 90]) send([9, n, 64])
+  await p.locator('.player-layer .lower').waitFor({ timeout: 1000 })
+  await p.locator('.player-layer .higher').waitFor({ timeout: 1000 })
+  for (const n of [30, 63, 67, 90]) send([8, n, 0])
+  await p.locator('.player-layer').waitFor({ state: 'detached', timeout: 1200 })
+  assert.equal(await cursor(), 0)
+  await p.locator('.preview').click()
+  await speed.selectOption('1')
+  console.log(
+    'PASS: MIDI overlays align with black/white demo keys, preserve teacher poses, and clear independently',
+  )
   const inputs = process.argv[2]
     ? readFileSync(process.argv[2], 'utf8')
         .split('\n')

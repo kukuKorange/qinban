@@ -354,7 +354,12 @@ function App() {
   }, [frames, keyboard])
   const whites = notes.filter((n) => !black(n))
   const axis = (n: number) => whites.filter((k) => k < n).length + (black(n) ? 0 : 0.5)
+  // Only the demo drives the teacher's fingers. Keep the player's MIDI and
+  // touch input on a separate layer, including when both play the same key.
   const pressed = new Set(demo ? playback.keys : held)
+  const played = new Set(demo ? held : [])
+  const below = demo ? held.filter((n) => n < notes[0]) : []
+  const above = demo ? held.filter((n) => n > notes[notes.length - 1]) : []
   const contactFrame = contact && !demo ? frames[contact.frame] : null
   const displayIndex = contactFrame && contact ? contact.frame : Math.min(index, last)
   const displayed = contactFrame ?? now
@@ -685,8 +690,17 @@ function App() {
               {hands && !done && (
                 <small>{skipped ? '复杂指法 · 仅亮键' : hasHint ? '谱内指法' : '建议指法'}</small>
               )}
-              <span hidden={demo && mode === 'right'}>左手</span>
-              <span hidden={demo && mode === 'left'}>右手</span>
+              {demo ? (
+                <>
+                  <span className="teacher-tag">示范</span>
+                  <span className="player-tag">我弹的</span>
+                </>
+              ) : (
+                <>
+                  <span>左手</span>
+                  <span>右手</span>
+                </>
+              )}
               <span>力度 {velocity || '—'}</span>
             </div>
           </div>
@@ -703,11 +717,13 @@ function App() {
                   <button
                     key={n}
                     aria-label={name(n)}
+                    aria-pressed={demo ? played.has(n) : active}
                     className={
                       'key ' +
                       (dark ? 'black ' : '') +
                       (focus ? (mode !== 'right' && now.left.includes(n) ? 'l ' : 'r ') : '') +
                       (active ? 'active ' : '') +
+                      (played.has(n) ? 'played ' : '') +
                       (bad === n ? 'bad' : '')
                     }
                     style={{
@@ -721,12 +737,31 @@ function App() {
                     }}
                     onLostPointerCapture={() => fire.current(n, 0, true)}
                   >
-                    {!dark && (n % 12 === 0 || focus) && <span>{name(n)}</span>}
+                    {!dark && (n % 12 === 0 || focus || played.has(n)) && <span>{name(n)}</span>}
                   </button>
                 )
               })}
             </div>
             {hands && <Hands numbers={numbers} poses={poses} count={whites.length} />}
+            {demo && held.length > 0 && (
+              <div className="player-layer" aria-hidden="true">
+                {held
+                  .filter((n) => notes.includes(n))
+                  .map((n) => (
+                    <i
+                      key={n}
+                      data-note={name(n)}
+                      className={black(n) ? 'accidental' : ''}
+                      style={{
+                        left: (axis(n) / whites.length) * 100 + '%',
+                        width: 'clamp(6px,' + 39 / whites.length + '%,16px)',
+                      }}
+                    />
+                  ))}
+                {below.length > 0 && <b className="lower">← {below.map(name).join(' ')}</b>}
+                {above.length > 0 && <b className="higher">{above.map(name).join(' ')} →</b>}
+              </div>
+            )}
           </div>
         </section>
         <footer>
