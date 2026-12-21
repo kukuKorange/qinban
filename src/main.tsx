@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   BookOpen,
@@ -26,6 +26,7 @@ import {
 import { black, books, degree, Gate, name, required, type Hand, type Song } from './score'
 import { subscribe, unlock, play, silence } from './link'
 import { Hands, pose, type Pose } from './Hands'
+import { practiceLibrary } from './library'
 import './style.css'
 
 const list = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
@@ -36,6 +37,23 @@ const choices = [
 ] as const
 const titles = { library: '我的曲库', settings: '练习设置', link: '连接电子琴' }
 function App() {
+  const [local, setLocal] = useState<Song[]>([])
+  const [libraryStatus, setLibraryStatus] = useState('')
+  useEffect(() => {
+    if (!location.hash) return
+    const controller = new AbortController()
+    setLibraryStatus('正在从 Mac 加载曲库…')
+    practiceLibrary(controller.signal)
+      .then(({ songs, failed }) => {
+        if (controller.signal.aborted) return
+        setLocal(songs)
+        setLibraryStatus(failed ? '有 ' + failed + ' 首曲子无法读取，请检查文件。' : '')
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLibraryStatus('未能读取 Mac 曲库，请重新扫码配对。')
+      })
+    return () => controller.abort()
+  }, [])
   const [numbers, setNumbers] = useState(false)
   const [songs, setSongs] = useState(books),
     [song, setSong] = useState(books[0])
@@ -123,7 +141,7 @@ function App() {
   function input(n: number, v: number, touch = false) {
     const i = current.current,
       f = frames[i]
-    const need = f && !demoRef.current ? required(f, mode) : []
+    const need = f && !panel && !document.hidden && !demoRef.current ? required(f, mode) : []
     if (v) {
       setVelocity(v)
       if (touch && sound) play([n], 0.55)
@@ -205,6 +223,14 @@ function App() {
     const next = frames.findIndex((f, i) => i >= index && required(f, mode).length > 0)
     seek(next < 0 ? last + 1 : next)
   }
+  function follow() {
+    unlock()
+    if (done) {
+      go(repeat ? start : 0)
+      return
+    }
+    if (demoRef.current) pauseAtTarget()
+  }
   function toggle() {
     unlock()
     if (demo) {
@@ -226,17 +252,29 @@ function App() {
     setPanel(p)
     setError('')
   }
-  const pageSize = song.author === '本地曲谱' ? 8 : 16
+  const pageSize = song.author === '本地曲谱' ? song.beats * 2 : 16
   const page = Math.floor(now.beat / pageSize) * pageSize
-  const shown = frames
-    .map((f, i) => ({ ...f, i }))
-    .filter((f) => f.beat >= page && f.beat < page + pageSize)
+  const shown = useMemo(
+    () => frames.map((f, i) => ({ ...f, i })).filter((f) => f.beat >= page && f.beat < page + pageSize),
+    [frames, page, pageSize],
+  )
   const around = shown.findIndex((f) => f.i === Math.min(index, last))
   const offset = around < 0 ? 0 : Math.floor(around / 16) * 16
   const visible = shown.slice(offset, offset + 16)
 
-  const all = keyboard === 88 ? list(21, 108) : keyboard === 61 ? list(36, 96) : list(41, 79)
-  const notes = keyboard === 0 && target.some((n) => n < 41 || n > 79) ? list(21, 108) : all
+  // Hold the keyboard still across wide passages. A new note must not move the keys.
+  const notes = useMemo(() => {
+    if (keyboard === 88) return list(21, 108)
+    if (keyboard === 61) return list(36, 96)
+    let low = 41,
+      high = 79
+    for (const frame of frames)
+      for (const n of required(frame, 'both')) {
+        low = Math.min(low, n)
+        high = Math.max(high, n)
+      }
+    return list(black(low) ? low - 1 : low, black(high) ? high + 1 : high)
+  }, [frames, keyboard])
   const whites = notes.filter((n) => !black(n))
   const axis = (n: number) => whites.filter((k) => k < n).length + (black(n) ? 0 : 0.5)
   const pressed = new Set(demo ? required(now, 'both') : held)
@@ -269,12 +307,15 @@ function App() {
         ? '自动伴奏中'
         : missing.some((n) => pressed.has(n))
           ? '松开后重弹'
-          : '等待弹奏'
+          : gate.fresh.size && missing.length < target.length
+            ? '还差'
+            : '弹对再继续'
   const [bad, setBad] = useState<number | null>(null)
   const badTimer = useRef(0)
   const fire = useRef(input)
   fire.current = (n, v, t) => {
     const f = frames[current.current]
+    if (v && f && !demoRef.current && required(f, mode).includes(n)) setBad(null)
     if (v && f && !demoRef.current && required(f, mode).length && !required(f, mode).includes(n)) {
       setBad(n)
       clearTimeout(badTimer.current)
@@ -410,7 +451,15 @@ function App() {
             <button className="circle" title="重练" onClick={() => go(repeat ? start : 0)}>
               <RotateCcw />
             </button>
-            <button className="primary" onClick={toggle}>
+            <button
+              className={'follow ' + (!demo ? 'primary' : '')}
+              aria-pressed={!demo}
+              title="弹对再继续，和弦需按齐"
+              onClick={follow}
+            >
+              跟弹
+            </button>
+            <button className={'preview ' + (demo ? 'primary' : '')} onClick={toggle}>
               {demo ? <Pause /> : <Play fill="currentColor" />}
               {demo ? '暂停' : '示范'}
             </button>
@@ -457,7 +506,7 @@ function App() {
           <div className="stagebar">
             <div className="cue">
               <i />
-              {guide}
+              {bad !== null && !demo && !done && target.length ? '错音 ' + name(bad) + ' · 请弹' : guide}
               <strong>
                 {done ? '' : (demo ? required(now, 'both') : missing).map(name).join('  ')}
               </strong>
@@ -468,7 +517,10 @@ function App() {
               <span>力度 {velocity || '—'}</span>
             </div>
           </div>
-          <div className="instrument" data-keys={notes.length}>
+          <div
+            className="instrument"
+            data-keys={notes.length >= 76 ? 88 : notes.length >= 55 ? 61 : notes.length}
+          >
             <div className="keyboard">
               {notes.map((n) => {
                 const dark = black(n),
@@ -528,17 +580,22 @@ function App() {
             </div>
             {panel === 'library' && (
               <>
-                {songs.map((s, i) => (
-                  <button key={i} className="item" onClick={() => select(s)}>
-                    <Music2 />
-                    <span>
-                      {s.title}
-                      <small>
-                        {s.author} · {s.meter} · {s.bpm} BPM
-                      </small>
-                    </span>
-                    {s === song && <Check />}
-                  </button>
+                {libraryStatus && <p>{libraryStatus}</p>}
+                {local.length > 0 && <h3>Mac 本机曲谱 · {local.length} 首</h3>}
+                {[...local, ...songs].map((s, i) => (
+                  <div key={i}>
+                    {local.length > 0 && i === local.length && <h3>其他曲目</h3>}
+                    <button className="item" onClick={() => select(s)}>
+                      <Music2 />
+                      <span>
+                        {s.title}
+                        <small>
+                          {s.author} · {s.meter} · {s.bpm} BPM
+                        </small>
+                      </span>
+                      {s === song && <Check />}
+                    </button>
+                  </div>
                 ))}
                 <input
                   hidden
@@ -556,8 +613,8 @@ function App() {
                   导入本地乐谱
                 </button>
                 <p>
-                  MIDI / MusicXML / MXL · 文件只在此页面解析。导入谱按固定 1=C
-                  显示音符，简化节奏和左右手分配，刷新后需重新导入。
+                  Mac 曲谱配对后自动加载。手动导入的 MIDI、MusicXML 和 MXL 仅本次打开有效。采用固定
+                  1=C，部分节奏和分手经过简化。
                 </p>
                 {error && <p className="warn">{error}</p>}
               </>

@@ -869,3 +869,76 @@ input[type='checkbox'] {
 .instrument[data-keys='88'] .key span {
   font-size: 9px;
 }
+aside h3 {
+  font-size: 12px;
+  color: var(--mint);
+  margin: 18px 0 5px;
+  letter-spacing: 1px;
+}
+.item {
+  white-space: normal;
+}
+.song {
+  white-space: normal;
+  line-height: 1.18;
+  text-align: left;
+}
+.titlebar > div:first-child {
+  min-width: 0;
+}
+.follow.primary,
+.preview.primary {
+  padding: 0 18px;
+}
+.transport > .group:first-child {
+  gap: 9px;
+}
+@media (max-width: 850px) {
+  .transport > .group:first-child {
+    gap: 3px;
+  }
+  .group .preview svg {
+    display: none;
+  }
+  .group .follow.primary,
+  .group .preview.primary {
+    padding: 0 12px;
+  }
+}
+@media (max-width: 580px) {
+  .transport {
+    grid-template-columns: 1fr auto;
+    grid-template-rows: 1fr 1fr;
+    height: 96px;
+  }
+  .options {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .tempo {
+    grid-column: 1/-1;
+    justify-self: center;
+  }
+  .song {
+    font-size: 16px;
+  }
+  .stagebar .legend {
+    display: none;
+  }
+  .cue {
+    flex-wrap: wrap;
+  }
+  .titlebar {
+    min-height: 105px;
+    height: auto;
+  }
+  .song {
+    max-width: 50vw;
+  }
+  .metadata {
+    flex-wrap: wrap;
+  }
+  .seg button {
+    padding: 0 6px;
+  }
+}

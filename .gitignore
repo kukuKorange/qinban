@@ -3,3 +3,12 @@ dist/
 *.app/
 .DS_Store
 .test/
+
+# Practice library and private scores
+local-scores/
+*.mid
+*.midi
+*.musicxml
+*.mxl
+*.MID
+*.MIDI

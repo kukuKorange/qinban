@@ -6,7 +6,7 @@ import Foundation
     let server = Bridge.shared
     server.start(
       root: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(
-        "dist"))
+        ProcessInfo.processInfo.environment["TEST_WEB_ROOT"] ?? "dist"))
     DispatchQueue.global().async {
       DispatchQueue.main.async {
         print(server.local)

@@ -15,7 +15,7 @@ cat > "$dest/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Keys</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>0.2</string>
+<key>CFBundleShortVersionString</key><string>0.3</string>
 <key>NSLocalNetworkUsageDescription</key><string>通过局域网向配对的 iPad 发送琴键和力度。</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -23,4 +23,10 @@ PLIST
 mkdir -p "$dest/Contents/Resources"
 rm -rf "$dest/Contents/Resources/web"
 cp -R ../dist "$dest/Contents/Resources/web"
+library="$dest/Contents/Resources/Practice"
+rm -rf "$library"
+mkdir -p "$library"
+if [[ -d ../local-scores ]]; then
+  find ../local-scores -maxdepth 1 -type f \( -iname '*.mid' -o -iname '*.midi' -o -iname '*.musicxml' -o -iname '*.mxl' -o -iname '*.xml' \) -exec cp {} "$library/" \;
+fi
 codesign --force --sign - "$dest"

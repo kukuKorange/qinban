@@ -16,6 +16,29 @@ final class Bridge: ObservableObject {
   private var subscribers = Set<UUID>()
   private var online = false
   private var files = [String: URL]()
+  private var library = [String: URL]()
+  private var catalog = [[String: String]]()
+  private func loadCatalog(_ root: URL) {
+    let directory = root.deletingLastPathComponent().appendingPathComponent("Practice")
+    guard
+      let entries = try? FileManager.default.contentsOfDirectory(
+        at: directory,
+        includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+        options: .skipsHiddenFiles)
+    else { return }
+    for file in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+      guard ["mid", "midi", "musicxml", "mxl", "xml"].contains(file.pathExtension.lowercased()),
+        let info = try? file.resourceValues(forKeys: [
+          .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
+        ]),
+        info.isRegularFile == true, info.isSymbolicLink != true,
+        (info.fileSize ?? 0) <= 8 * 1024 * 1024
+      else { continue }
+      let path = "/practice/" + String(catalog.count)
+      library[path] = file
+      catalog.append(["name": file.lastPathComponent, "path": path])
+    }
+  }
   var local: String { "http://127.0.0.1:8787/#" + secret }
   var link: String { "http://" + address + ":8787/#" + secret }
 
@@ -44,6 +67,7 @@ final class Bridge: ObservableObject {
   func start(root: URL? = Bundle.main.resourceURL?.appendingPathComponent("web")) {
     guard servers.isEmpty, let root = root else { return }
     refreshAddress()
+    loadCatalog(root)
     if let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) {
       for case let file as URL in items
       where ["js", "html", "css", "svg"].contains(file.pathExtension) {
@@ -115,13 +139,27 @@ final class Bridge: ObservableObject {
         return
       }
       let path = String(line[1].prefix(while: { $0 != "?" }))
-      let file = self.files[path == "/" ? "/index.html" : path]
-      let body = file.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+      // Private files have no public URL and are never part of the Vite build.
+      let paired = req.components(separatedBy: "\r\n").contains { field in
+        let pair = field.split(separator: ":", maxSplits: 1)
+        return pair.count == 2 && pair[0].lowercased() == "authorization"
+          && pair[1].trimmingCharacters(in: .whitespaces) == "Bearer " + self.secret
+      }
+      let file =
+        self.files[path == "/" ? "/index.html" : path] ?? (paired ? self.library[path] : nil)
+      let body: Data?
+      if paired && path == "/practice" {
+        body = try? JSONEncoder().encode(self.catalog)
+      } else {
+        body = file.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+      }
       let mime =
-        [
+        path == "/practice"
+        ? "application/json"
+        : [
           "html": "text/html; charset=utf-8", "css": "text/css", "js": "application/javascript",
           "svg": "image/svg+xml",
-        ][file?.pathExtension ?? ""] ?? "text/plain"
+        ][file?.pathExtension ?? ""] ?? "application/octet-stream"
       let status = body == nil ? "404 Not Found" : "200 OK"
       let header =
         "HTTP/1.1 \(status)\r\nContent-Type: \(mime)\r\nContent-Length: \(body?.count ?? 0)\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n"

@@ -9,11 +9,18 @@ const s = spawn('./.test/bridge', { stdio: ['pipe', 'pipe', 'inherit'] })
 const timeout = setTimeout(() => {
   s.kill()
   process.exit(1)
-}, 30000)
+}, 85000)
 let browser
 try {
   const link = (await once(s.stdout, 'data'))[0].toString().trim()
   await delay(350)
+  const base = new URL(link).origin
+  assert.equal((await fetch(base + '/practice')).status, 404)
+  assert.equal((await fetch(base + '/practice/0')).status, 404)
+  const catalog = await (
+    await fetch(base + '/practice', { headers: { Authorization: 'Bearer ' + link.split('#')[1] } })
+  ).json()
+  assert.ok(Array.isArray(catalog))
   const url = 'ws://127.0.0.1:8788'
   const bad = new WebSocket(url)
   bad.on('message', () => assert.fail('Rejected client received notes'))
@@ -71,6 +78,46 @@ try {
       inputs.length +
       ' packets, cleared notes on disconnect',
   )
+  if (catalog.length) {
+    const tap = async (text) =>
+      p.getByRole('button', { name: text, exact: true }).click({ timeout: 3000 })
+    const step = () =>
+      p.locator('.beat').evaluateAll((es) => es.findIndex((e) => e.classList.contains('now')))
+    for (let i = 0; i < catalog.length; i++) {
+      await tap('曲库')
+      await p.locator('aside h3').first().waitFor({ timeout: 3500 })
+      await p.locator('aside .item').nth(i).click()
+      assert.equal(
+        await p.locator('.song').textContent(),
+        catalog[i].name.replace(/^\d+\s*-\s*/, '').replace(/\.[^.]+$/, ''),
+      )
+      assert.equal(await p.locator('.follow').getAttribute('aria-pressed'), 'true')
+      const keys = await p
+        .locator('.key.r,.key.l')
+        .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
+      assert.ok(keys.length)
+      const start = await step()
+      send([9, 1, 42])
+      send([8, 1, 0])
+      await delay(500)
+      assert.equal(await step(), start)
+      for (const key of keys) {
+        const n =
+          12 * (Number(key.at(-1)) + 1) +
+          ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'].indexOf(key.slice(0, -1))
+        send([9, n, 76])
+      }
+      await delay(260)
+      assert.notEqual(await step(), start)
+      send([11, 123, 0])
+      console.log(
+        'Practice file',
+        i + 1,
+        'loaded, wrong input held, correct input advanced.',
+        await p.locator('.sheet-top b').locator('..').textContent(),
+      )
+    }
+  }
   ws.close()
 } finally {
   s.kill()
