@@ -76,3 +76,11 @@ export class Gate {
     return pass
   }
 }
+
+// The score cursor in follow mode is an input target, never a playback clock.
+export function nextTarget(frames: Frame[], hand: Hand, from: number, through = frames.length - 1) {
+  for (let i = Math.max(0, from); i <= Math.min(through, frames.length - 1); i++) {
+    if (required(frames[i], hand).length) return i
+  }
+  return frames.length
+}

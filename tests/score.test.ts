@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Gate, books, required, name, degree } from '../src/score.ts'
+import { Gate, books, required, name, degree, nextTarget } from '../src/score.ts'
 test('left-hand chord waits for all simultaneous keys', () => {
   const gate = new Gate(),
     target = required(books[0].frames[0], 'left')
@@ -36,4 +36,14 @@ test('built-in pieces are ordered and playable', () => {
     }
   assert.equal(name(60), 'C4')
   assert.equal(degree(60), '1')
+})
+
+test('only the next playable event of the selected hand becomes the target', () => {
+  const f = books[0].frames
+  assert.equal(nextTarget(f, 'left', 1), 4)
+  assert.equal(nextTarget(f, 'right', 1), 1)
+  assert.equal(nextTarget(f, 'both', 1), 1)
+  assert.equal(nextTarget(f, 'left', 1, 3), f.length)
+  const first = nextTarget(f, 'left', 4)
+  assert.equal(nextTarget(f, 'left', first + 1), 7)
 })

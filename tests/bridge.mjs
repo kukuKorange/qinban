@@ -45,8 +45,28 @@ try {
   for (const n of [48, 52]) send([9, n, 74])
   await p.locator('.cue strong').getByText('G3', { exact: true }).waitFor({ timeout: 2500 })
   send([9, 55, 94])
-  await p.getByText('自动伴奏中').waitFor({ timeout: 2500 })
+  const cursor = () =>
+    p.locator('.beat').evaluateAll((es) => es.findIndex((e) => e.classList.contains('now')))
+  const waitAt = async (index) =>
+    p.waitForFunction(
+      (i) => [...document.querySelectorAll('.beat')].findIndex((e) => e.classList.contains('now')) === i,
+      index,
+      { timeout: 2500 },
+    )
+  await waitAt(4)
   for (const n of [48, 52, 55]) send([8, n, 0])
+  // A second chord can arrive immediately during the previous bar's backing.
+  for (const n of [48, 53, 57]) send([9, n, 77])
+  await waitAt(7)
+  for (const n of [48, 53, 57]) send([8, n, 0])
+  send([9, 63, 70])
+  send([8, 63, 0])
+  await delay(3200)
+  assert.equal(await cursor(), 7)
+  console.log(
+    'PASS: consecutive chords accepted immediately; wrong notes and backing timer cannot advance the cursor',
+  )
+
   await p.getByText('右手', { exact: true }).first().click()
   await delay(200)
   const inputs = process.argv[2]

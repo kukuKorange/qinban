@@ -23,7 +23,7 @@ import {
   Minus,
   TabletSmartphone,
 } from 'lucide-react'
-import { black, books, degree, Gate, name, required, type Hand, type Song } from './score'
+import { black, books, degree, Gate, name, nextTarget, required, type Hand, type Song } from './score'
 import { subscribe, unlock, play, silence } from './link'
 import { Hands, pose, type Pose } from './Hands'
 import { practiceLibrary } from './library'
@@ -76,6 +76,11 @@ function App() {
     [keyboard, setKeyboard] = useState(0)
   const [section, setSection] = useState<[number, number] | null>(null)
   const gate = useRef(new Gate()).current
+  const backing = useRef<number[]>([])
+  function stopBacking() {
+    for (const id of backing.current) clearTimeout(id)
+    backing.current = []
+  }
   const timer = useRef(0),
     current = useRef(0),
     demoRef = useRef(false)
@@ -99,6 +104,7 @@ function App() {
     setVelocity(0)
   }
   function stop() {
+    stopBacking()
     clearTimeout(contactTimer.current)
     setContact(null)
     clearTimeout(timer.current)
@@ -112,8 +118,9 @@ function App() {
     current.current = n
     setIndex(n)
   }
-  const move = useRef<(i: number, auto: boolean) => void>(() => {})
-  function advance(i: number, auto: boolean) {
+  const move = useRef<(i: number) => void>(() => {})
+  function demonstrate(i: number) {
+    if (!demoRef.current) return
     clearTimeout(timer.current)
     if (i > last || (repeat && i > end)) {
       if (repeat) {
@@ -130,14 +137,13 @@ function App() {
     current.current = i
     setIndex(i)
     const f = frames[i]
-    if (!auto && required(f, mode).length) return
     if (sound) play(required(f, 'both'), Math.min(2, (f.duration * 60) / tempo))
     timer.current = window.setTimeout(
-      () => move.current(i + 1, auto),
+      () => move.current(i + 1),
       Math.max(45, (((frames[i + 1]?.beat ?? f.beat + f.duration) - f.beat) * 60000) / tempo),
     )
   }
-  move.current = advance
+  move.current = demonstrate
   function input(n: number, v: number, touch = false) {
     const i = current.current,
       f = frames[i]
@@ -152,16 +158,24 @@ function App() {
     clearTimeout(contactTimer.current)
     setContact({ frame: i, notes: need })
     contactTimer.current = window.setTimeout(() => setContact(null), 135)
-    if (sound && mode !== 'both')
-      play(f[mode === 'left' ? 'right' : 'left'], Math.min(2, (60 / tempo) * f.duration))
-    const next = frames[i + 1]
-    if (next && !required(next, mode).length && !(repeat && i === end)) {
-      current.current = -1
-      timer.current = window.setTimeout(
-        () => move.current(i + 1, false),
-        Math.max(45, ((next.beat - f.beat) * 60000) / tempo),
-      )
-    } else advance(i + 1, false)
+    // Commit the next target synchronously. Even a second MIDI event in
+    // the very same batch must be checked against that target.
+    const limit = repeat ? end : last
+    const next = nextTarget(frames, mode, i + 1, limit)
+    const destination = repeat && next > limit ? nextTarget(frames, mode, start, end) : next
+    current.current = destination
+    setIndex(destination)
+    stopBacking()
+    if (sound && mode !== 'both') {
+      const other = mode === 'left' ? 'right' : 'left'
+      for (let j = i; j < Math.min(next, limit + 1); j++) {
+        const cue = frames[j]
+        if (!cue[other].length) continue
+        const trigger = () => play(cue[other], Math.min(2, (60 * cue.duration) / tempo))
+        if (j === i) trigger()
+        else backing.current.push(window.setTimeout(trigger, ((cue.beat - f.beat) * 60000) / tempo))
+      }
+    }
   }
   const incoming = useRef(input)
   const pauseRef = useRef(pauseAtTarget)
@@ -219,9 +233,11 @@ function App() {
     setSection(null)
   }
   function pauseAtTarget() {
-    if (!demoRef.current && current.current === index && (done || target.length)) return
-    const next = frames.findIndex((f, i) => i >= index && required(f, mode).length > 0)
-    seek(next < 0 ? last + 1 : next)
+    stopBacking()
+    silence()
+    if (!demoRef.current) return
+    const next = nextTarget(frames, mode, current.current, repeat ? end : last)
+    seek(repeat && next > last ? nextTarget(frames, mode, start, end) : next)
   }
   function follow() {
     unlock()
@@ -237,15 +253,18 @@ function App() {
       pauseAtTarget()
       return
     }
+    stopBacking()
+    silence()
     demoRef.current = true
     setDemo(true)
-    advance(done || index > end || index < start ? start : index, true)
+    demonstrate(done || index > end || index < start ? start : index)
   }
   function go(n: number) {
     const j = Math.max(0, Math.min(last, n))
     if (repeat && (j < start || j > end)) setRepeat(false)
-    seek(j)
-    if (!required(frames[j], mode).length) advance(j, false)
+    const inside = repeat && j >= start && j <= end
+    const next = nextTarget(frames, mode, j, inside ? end : last)
+    seek(inside && next > last ? nextTarget(frames, mode, start, end) : next)
   }
   function show(p: keyof typeof titles) {
     pauseAtTarget()
@@ -303,13 +322,11 @@ function App() {
     ? '练习完成'
     : demo
       ? '正在示范'
-      : current.current < 0 || !target.length
-        ? '自动伴奏中'
-        : missing.some((n) => pressed.has(n))
-          ? '松开后重弹'
-          : gate.fresh.size && missing.length < target.length
-            ? '还差'
-            : '弹对再继续'
+      : missing.some((n) => pressed.has(n))
+        ? '松开后重弹'
+        : gate.fresh.size && missing.length < target.length
+          ? '还差'
+          : '弹对再继续'
   const [bad, setBad] = useState<number | null>(null)
   const badTimer = useRef(0)
   const fire = useRef(input)
@@ -494,6 +511,7 @@ function App() {
             <button
               title="示范与伴奏声音"
               onClick={() => {
+                stopBacking()
                 silence()
                 setSound(!sound)
               }}

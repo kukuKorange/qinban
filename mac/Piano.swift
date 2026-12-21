@@ -126,11 +126,13 @@ struct Studio: View {
       HStack {
         Image(systemName: "pianokeys").foregroundColor(mint).font(.title)
         Text("琴伴").font(.title2.bold())
-        Text("  /  MIDI 练习室").foregroundStyle(.secondary)
+        Text("  /  MIDI 练习室 · 0.4").foregroundStyle(.secondary)
         Spacer()
         Button("网页版") { if let url = URL(string: bridge.local) { NSWorkspace.shared.open(url) } }
           .disabled(!bridge.ready)
-        Button("连接 iPad") { pairing = true }.popover(isPresented: $pairing) { ConnectPanel() }
+        Button("连接 iPad · \(bridge.clients)") { pairing = true }.popover(isPresented: $pairing) {
+          ConnectPanel()
+        }
         Circle().fill(model.status == 1 ? mint : gold).frame(width: 8, height: 8)
         Text(
           model.status == 1
@@ -200,7 +202,7 @@ struct Studio: View {
         Text("●  目标键").foregroundColor(gold)
         Text("   ●  实际按键").foregroundColor(mint)
         Spacer()
-        Text("使用电子琴自身发声   ·   中央 C = C4").foregroundStyle(.secondary)
+        Text("关闭窗口继续转发 MIDI   ·   ⌘Q 退出琴伴").foregroundStyle(.secondary)
         Button("清除亮键") { model.g.clear() }
       }.font(.callout)
     }.padding(28).frame(minWidth: 870, maxWidth: .infinity, minHeight: 610, maxHeight: .infinity)
@@ -213,7 +215,8 @@ struct Studio: View {
   }
 }
 final class Delegate: NSObject, NSApplicationDelegate {
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+  // Closing the window must not interrupt a paired iPad.
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 @main struct Piano: App {
   @NSApplicationDelegateAdaptor(Delegate.self) var delegate
