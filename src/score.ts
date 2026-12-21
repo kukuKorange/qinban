@@ -1,5 +1,12 @@
 export type Hand = 'left' | 'right' | 'both'
-export type Frame = { beat: number; left: number[]; right: number[]; duration: number }
+export type Frame = {
+  beat: number
+  left: number[]
+  right: number[]
+  duration: number
+  lengths?: Record<number, number>
+  fingering?: Partial<Record<'left' | 'right', Record<number, number>>>
+}
 export type Song = {
   title: string
   author: string
@@ -38,6 +45,20 @@ function make(title: string, author: string, bpm: number, melody: string, change
       left: i % 4 === 0 ? [...harmony[chord]] : [],
       duration: 1,
     })
+  }
+  // Authored fingerings for the short beginner arrangements, in note order.
+  const melodyFingers: Record<string, string> = {
+    小星星: '1144555 4433221 5544332 5544332 1144555 4433221',
+    欢乐颂: '33455432 1123322 33455432 1123211',
+    两只老虎: '1231 1231 345 345 4543 21 4543 21 151 151',
+  }
+  const line = melodyFingers[title].replaceAll(' ', '')
+  for (const [i, f] of frames.entries()) {
+    f.fingering = { right: { [f.right[0]]: Number(line[i]) } }
+    if (f.left.length) {
+      const middle = changes[Math.floor(f.beat / 4)] === 'F' ? 2 : 3
+      f.fingering.left = { [f.left[0]]: 5, [f.left[1]]: middle, [f.left[2]]: 1 }
+    }
   }
   return { title, author, bpm, frames, meter: '4/4', beats: 4 }
 }

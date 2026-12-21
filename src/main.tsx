@@ -25,7 +25,13 @@ import {
 } from 'lucide-react'
 import { black, books, degree, Gate, name, nextTarget, required, type Hand, type Song } from './score'
 import { subscribe, unlock, play, silence } from './link'
-import { Hands, pose, type Pose } from './Hands'
+import { Hands } from './Hands'
+import { planHand, pose, type Pose } from './fingering'
+import { useRhythm } from './useRhythm'
+import { HoldBars } from './HoldBars'
+import { spans } from './duration'
+import { useDemo } from './useDemo'
+import { BeatStrip } from './BeatStrip'
 import { practiceLibrary } from './library'
 import './style.css'
 
@@ -54,12 +60,13 @@ function App() {
       })
     return () => controller.abort()
   }, [])
-  const [numbers, setNumbers] = useState(false)
+  const rhythm = useRhythm()
+  const timed = rhythm.view.active
+  const [numbers, setNumbers] = useState(true)
   const [songs, setSongs] = useState(books),
     [song, setSong] = useState(books[0])
   const [mode, setMode] = useState<Hand>('both'),
-    [index, setIndex] = useState(0),
-    [demo, setDemo] = useState(false)
+    [index, setIndex] = useState(0)
   const [tempo, setTempo] = useState(song.bpm),
     [hands, setHands] = useState(true),
     [sound, setSound] = useState(true)
@@ -81,9 +88,7 @@ function App() {
     for (const id of backing.current) clearTimeout(id)
     backing.current = []
   }
-  const timer = useRef(0),
-    current = useRef(0),
-    demoRef = useRef(false)
+  const current = useRef(0)
   const frames = song.frames,
     last = frames.length - 1
   const done = index > last,
@@ -97,6 +102,27 @@ function App() {
     frames.findIndex((f) => f.beat >= (range[0] - 1) * song.beats),
   )
   const end = frames.findLastIndex((f) => f.beat < range[1] * song.beats)
+  const emptyRange = end < start || frames[start].beat < (range[0] - 1) * song.beats
+  const timeline = useMemo(() => spans(frames, mode), [frames, mode])
+  const emptyHand = repeat && nextTarget(frames, mode, start, end) > end
+  const playback = useDemo(
+    frames,
+    timeline,
+    tempo,
+    sound,
+    repeat ? [start, end, range[1] * song.beats] : null,
+    (i) => {
+      gate.seek()
+      current.current = i
+      setIndex(i)
+    },
+  )
+  const { playing: demo, active: demoRef } = playback
+  const plans = useMemo(
+    () => ({ left: planHand(frames, 'left'), right: planHand(frames, 'right') }),
+    [frames],
+  )
+  rhythm.muted.current = !sound
   const online = connection === 'GENERAL Piano'
   function release() {
     gate.clear()
@@ -104,13 +130,12 @@ function App() {
     setVelocity(0)
   }
   function stop() {
+    rhythm.reset()
+    playback.stop()
     stopBacking()
     clearTimeout(contactTimer.current)
     setContact(null)
-    clearTimeout(timer.current)
     silence()
-    demoRef.current = false
-    setDemo(false)
   }
   function seek(n: number) {
     stop()
@@ -118,39 +143,20 @@ function App() {
     current.current = n
     setIndex(n)
   }
-  const move = useRef<(i: number) => void>(() => {})
-  function demonstrate(i: number) {
-    if (!demoRef.current) return
-    clearTimeout(timer.current)
-    if (i > last || (repeat && i > end)) {
-      if (repeat) {
-        i = start
-      } else {
-        demoRef.current = false
-        setDemo(false)
-        setIndex(last + 1)
-        current.current = last + 1
-        return
-      }
-    }
-    gate.seek()
-    current.current = i
-    setIndex(i)
-    const f = frames[i]
-    if (sound) play(required(f, 'both'), Math.min(2, (f.duration * 60) / tempo))
-    timer.current = window.setTimeout(
-      () => move.current(i + 1),
-      Math.max(45, (((frames[i + 1]?.beat ?? f.beat + f.duration) - f.beat) * 60000) / tempo),
-    )
-  }
-  move.current = demonstrate
   function input(n: number, v: number, touch = false) {
     const i = current.current,
       f = frames[i]
     const need = f && !panel && !document.hidden && !demoRef.current ? required(f, mode) : []
     if (v) {
       setVelocity(v)
-      if (touch && sound) play([n], 0.55)
+      if (touch && sound && !demoRef.current) play([n], 0.55)
+    }
+    if (rhythm.active.current) {
+      if (v && !gate.held.has(n)) rhythm.press(n)
+      if (!v) rhythm.release(n)
+      gate.push(n, v > 0, [])
+      setHeld([...gate.held].sort((a, b) => a - b))
+      return
     }
     const ok = gate.push(n, v > 0, need)
     setHeld([...gate.held].sort((a, b) => a - b))
@@ -235,12 +241,59 @@ function App() {
   function pauseAtTarget() {
     stopBacking()
     silence()
+    if (rhythm.active.current) {
+      endRhythm()
+      return
+    }
     if (!demoRef.current) return
     const next = nextTarget(frames, mode, current.current, repeat ? end : last)
     seek(repeat && next > last ? nextTarget(frames, mode, start, end) : next)
   }
+  const rhythmOrigin = useRef(0)
+  function beginRhythm(again = false) {
+    const first = repeat ? start : again ? rhythmOrigin.current : done ? 0 : index
+    rhythmOrigin.current = first
+    stop()
+    release()
+    setBad(null)
+    void rhythm.begin(
+      song,
+      mode,
+      first,
+      repeat ? end : last,
+      tempo,
+      repeat,
+      (i) => {
+        current.current = i
+        setIndex(i)
+      },
+      () => {
+        gate.seek()
+        current.current = last + 1
+        setIndex(last + 1)
+      },
+      repeat ? range[1] * song.beats : undefined,
+    )
+  }
+  function endRhythm() {
+    rhythm.finish()
+    gate.seek()
+    const j = nextTarget(frames, mode, current.current, repeat ? end : last)
+    current.current = j
+    setIndex(j)
+  }
   function follow() {
     unlock()
+    if (timed) {
+      endRhythm()
+      rhythm.reset()
+      return
+    }
+    if (rhythm.view.finished) {
+      rhythm.reset()
+      go(index > last ? rhythmOrigin.current : index)
+      return
+    }
     if (done) {
       go(repeat ? start : 0)
       return
@@ -249,15 +302,20 @@ function App() {
   }
   function toggle() {
     unlock()
+    setBad(null)
+    rhythm.reset()
     if (demo) {
       pauseAtTarget()
       return
     }
     stopBacking()
     silence()
-    demoRef.current = true
-    setDemo(true)
-    demonstrate(done || index > end || index < start ? start : index)
+    const first = repeat ? start : 0
+    const limit = repeat ? end : last
+    const from = done || index > limit || index < first ? first : index
+    const next = nextTarget(frames, mode, from, limit)
+    const entry = next > limit ? nextTarget(frames, mode, first, limit) : next
+    if (entry <= limit) playback.start(entry)
   }
   function go(n: number) {
     const j = Math.max(0, Math.min(last, n))
@@ -296,10 +354,11 @@ function App() {
   }, [frames, keyboard])
   const whites = notes.filter((n) => !black(n))
   const axis = (n: number) => whites.filter((k) => k < n).length + (black(n) ? 0 : 0.5)
-  const pressed = new Set(demo ? required(now, 'both') : held)
+  const pressed = new Set(demo ? playback.keys : held)
   const contactFrame = contact && !demo ? frames[contact.frame] : null
+  const displayIndex = contactFrame && contact ? contact.frame : Math.min(index, last)
   const displayed = contactFrame ?? now
-  const down = contactFrame && contact ? new Set(contact.notes) : pressed
+  const down = contactFrame && contact ? new Set(contact.notes) : demo || timed ? pressed : gate.fresh
   const poses =
     done && !contactFrame
       ? []
@@ -310,27 +369,69 @@ function App() {
           ] as const
         )
           .map(([hand, side]) => {
-            if (!demo && mode !== 'both' && hand !== mode) return null
-            const f = displayed[hand].length
-              ? displayed
-              : frames.slice(index + 1, index + 5).find((t) => t[hand].length)
-            return f && f[hand].every((n) => notes.includes(n)) ? pose(f[hand], side, axis, down) : null
+            if (mode !== 'both' && hand !== mode) return null
+            const assignment = plans[hand][displayIndex]
+            if (assignment && assignment.notes.every((n) => notes.includes(n)))
+              return pose(assignment, side, axis, down)
+            if (displayed[hand].length) return null
+            // Leave a resting hand visible between its attacks, without pressing
+            // or numbering any future key.
+            for (let j = displayIndex - 1; j >= 0 && displayed.beat - frames[j].beat <= 4; j--) {
+              const a = plans[hand][j]
+              if (a && a.notes.every((n) => notes.includes(n))) {
+                if (demo && j >= playback.first && a.notes.some((n) => pressed.has(n)))
+                  return pose(a, side, axis, down)
+                const rest = pose(a, side, axis, new Set())
+                return { ...rest, notes: [], fingers: [], pressed: [], blacks: [] }
+              }
+            }
+            return null
           })
           .filter((p): p is Pose => !!p)
+  const skipped =
+    (!done || contactFrame) &&
+    choices.some(
+      ([hand]) =>
+        hand !== 'both' &&
+        (mode === 'both' || hand === mode) &&
+        displayed[hand].length &&
+        !plans[hand][displayIndex],
+    )
+  const hasHint =
+    poses.some((p) => p.notes.length) &&
+    poses.every((p) => p.notes.every((n) => displayed.fingering?.[p.side === 1 ? 'right' : 'left']?.[n]))
   const missing = target.filter((n) => !gate.fresh.has(n))
-  const guide = done
-    ? '练习完成'
-    : demo
-      ? '正在示范'
-      : missing.some((n) => pressed.has(n))
-        ? '松开后重弹'
-        : gate.fresh.size && missing.length < target.length
-          ? '还差'
-          : '弹对再继续'
+  const guide = rhythm.view.finished
+    ? '本轮结束'
+    : timed
+      ? rhythm.view.lead
+        ? '预备拍'
+        : '节奏练习'
+      : done
+        ? '练习完成'
+        : demo
+          ? mode === 'left'
+            ? '左手示范'
+            : mode === 'right'
+              ? '右手示范'
+              : '双手示范'
+          : missing.some((n) => pressed.has(n))
+            ? '松开后重弹'
+            : gate.fresh.size && missing.length < target.length
+              ? '还差'
+              : '弹对再继续'
   const [bad, setBad] = useState<number | null>(null)
   const badTimer = useRef(0)
   const fire = useRef(input)
   fire.current = (n, v, t) => {
+    if (rhythm.active.current) {
+      input(n, v, t)
+      return
+    }
+    if (rhythm.view.finished) {
+      if (!v) input(n, v, t)
+      return
+    }
     const f = frames[current.current]
     if (v && f && !demoRef.current && required(f, mode).includes(n)) setBad(null)
     if (v && f && !demoRef.current && required(f, mode).length && !required(f, mode).includes(n)) {
@@ -421,7 +522,7 @@ function App() {
               </button>
             </div>
           </div>
-          <div className="score">
+          <div className={'score ' + (demo && mode !== 'both' ? 'solo ' + mode : '')}>
             <div className="staves">
               <span>右手</span>
               <span>左手</span>
@@ -469,20 +570,47 @@ function App() {
               <RotateCcw />
             </button>
             <button
-              className={'follow ' + (!demo ? 'primary' : '')}
-              aria-pressed={!demo}
+              className={'follow ' + (!demo && !timed && !rhythm.view.finished ? 'primary' : '')}
+              aria-pressed={!demo && !timed && !rhythm.view.finished}
               title="弹对再继续，和弦需按齐"
               onClick={follow}
             >
               跟弹
             </button>
-            <button className={'preview ' + (demo ? 'primary' : '')} onClick={toggle}>
+            <button
+              className={'rhythm ' + (timed ? 'primary' : '')}
+              aria-pressed={timed}
+              onClick={() => (timed ? endRhythm() : beginRhythm())}
+              title="一小节预备，按拍连续练习"
+            >
+              {timed ? '结束' : '节奏'}
+            </button>
+            <button
+              className={'preview ' + (demo ? 'primary' : '')}
+              disabled={emptyHand}
+              title={emptyHand ? '循环范围内没有所选手的音符' : '示范所选声部'}
+              onClick={toggle}
+            >
               {demo ? <Pause /> : <Play fill="currentColor" />}
               {demo ? '暂停' : '示范'}
             </button>
+            <select
+              className="speed"
+              title="示范倍速"
+              aria-label="示范倍速"
+              value={playback.speed}
+              onChange={(e) => playback.setSpeed(+e.target.value)}
+            >
+              {[0.125, 0.25, 0.5, 0.75, 1, 1.25, 1.5].map((rate) => (
+                <option key={rate} value={rate}>
+                  {rate}×
+                </option>
+              ))}
+            </select>
             <button
               className={'loop ' + (repeat ? 'on' : '')}
               title="循环练习"
+              disabled={timed || emptyRange}
               onClick={() => {
                 if (!repeat && (index < start || index > end)) go(start)
                 setRepeat(!repeat)
@@ -493,13 +621,13 @@ function App() {
             </button>
           </div>
           <div className="tempo">
-            <button title="减速" onClick={() => setTempo(Math.max(30, tempo - 4))}>
+            <button title="减速" disabled={timed} onClick={() => setTempo(Math.max(30, tempo - 4))}>
               <Minus />
             </button>
             <b>
               {tempo} <small>BPM</small>
             </b>
-            <button title="加速" onClick={() => setTempo(Math.min(220, tempo + 4))}>
+            <button title="加速" disabled={timed} onClick={() => setTempo(Math.min(220, tempo + 4))}>
               <Plus />
             </button>
           </div>
@@ -520,18 +648,45 @@ function App() {
             </button>
           </div>
         </div>
+        {(timed || rhythm.view.finished) && (
+          <BeatStrip
+            view={rhythm.view}
+            again={() => beginRhythm(true)}
+            close={() => {
+              rhythm.reset()
+              go(index > last ? rhythmOrigin.current : index)
+            }}
+          />
+        )}
         <section className="stage">
+          {(demo || timed) && !done && (
+            <HoldBars
+              notes={timeline[index].filter(
+                (s) => s.frame >= (demo ? playback.first : rhythm.first.current),
+              )}
+              limit={repeat ? range[1] * song.beats : Infinity}
+              demo={demo}
+              quarter={demo ? playback.quarter : 60000 / tempo}
+              position={demo ? playback.position : rhythm.position}
+              hit={rhythm.hit}
+            />
+          )}
           <div className="stagebar">
             <div className="cue">
               <i />
               {bad !== null && !demo && !done && target.length ? '错音 ' + name(bad) + ' · 请弹' : guide}
               <strong>
-                {done ? '' : (demo ? required(now, 'both') : missing).map(name).join('  ')}
+                {done || rhythm.view.finished
+                  ? ''
+                  : (demo || timed ? target : missing).map(name).join('  ')}
               </strong>
             </div>
             <div className="legend">
-              <span>左手</span>
-              <span>右手</span>
+              {hands && !done && (
+                <small>{skipped ? '复杂指法 · 仅亮键' : hasHint ? '谱内指法' : '建议指法'}</small>
+              )}
+              <span hidden={demo && mode === 'right'}>左手</span>
+              <span hidden={demo && mode === 'left'}>右手</span>
               <span>力度 {velocity || '—'}</span>
             </div>
           </div>
@@ -542,8 +697,8 @@ function App() {
             <div className="keyboard">
               {notes.map((n) => {
                 const dark = black(n),
-                  active = held.includes(n),
-                  focus = demo ? required(now, 'both').includes(n) : target.includes(n)
+                  active = pressed.has(n),
+                  focus = target.includes(n)
                 return (
                   <button
                     key={n}
@@ -551,7 +706,7 @@ function App() {
                     className={
                       'key ' +
                       (dark ? 'black ' : '') +
-                      (focus ? (now.left.includes(n) ? 'l ' : 'r ') : '') +
+                      (focus ? (mode !== 'right' && now.left.includes(n) ? 'l ' : 'r ') : '') +
                       (active ? 'active ' : '') +
                       (bad === n ? 'bad' : '')
                     }
@@ -667,6 +822,7 @@ function App() {
                             b = range[1]
                           if (i === 0) a = +e.target.value
                           else b = +e.target.value
+                          setRepeat(false)
                           setSection([Math.min(a, b), Math.max(a, b)])
                         }}
                       >
@@ -679,14 +835,21 @@ function App() {
                 </label>
                 <button
                   className="import"
+                  disabled={emptyRange}
                   onClick={() => {
                     setRepeat(true)
                     go(start)
                     setPanel(null)
                   }}
                 >
-                  从第 {range[0]} 小节开始循环
+                  {emptyRange ? '该范围内没有音符' : '从第 ' + range[0] + ' 小节开始循环'}
                 </button>
+                <p>
+                  单手示范只显示和播放所选声部。示范旁的倍速可以随时调整，只改变示范速度。时长条的白线按乐谱移动，彩条随按键填充，满格时松开。秒数是目标时长。
+                </p>
+                <p>
+                  节奏练习先数一小节，再连续走谱。节拍器首拍重音，正确音提前为抢拍、落后为拖拍。音量键同时控制节拍器，计时包含设备和网络延迟。
+                </p>
                 <p>
                   双手模式等当前音符全部按齐。单手模式自动代弹另一声部。重复音需松开重弹。可在设置中开启建议指号，电子琴不检测真实手指。
                 </p>

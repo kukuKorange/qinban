@@ -1,55 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as T from 'three'
-import { black } from './score'
+import type { Pose } from './fingering'
 import glass from './glass.glsl?raw'
-
-export type Pose = {
-  side: number
-  center: number
-  positions: number[]
-  fingers: number[]
-  pressed: boolean[]
-  blacks: boolean[]
-}
-export function pose(
-  notes: number[],
-  side: number,
-  axis: (n: number) => number,
-  held: Set<number>,
-): Pose | null {
-  if (!notes.length || notes.length > 5) return null
-  const sorted = [...notes].sort((a, b) => side * (a - b))
-  const points = sorted.map(axis)
-  if (Math.abs(points.at(-1)! - points[0]) > 8) return null
-  const anchor = axis(side === 1 ? 60 : 55)
-  const offset = Math.round(side * (points[0] - anchor))
-  const first =
-    side === 1 && offset === 5 ? 4 : side === 1 && offset === 4 ? 3 : Math.max(0, Math.min(4, offset))
-  const fingers =
-    points.length === 1
-      ? [first]
-      : [0, 1, 2, 3, 4].slice(0, points.length).map((_, i) => Math.round((i * 4) / (points.length - 1)))
-  const center = points.length === 1 ? points[0] + (2 - first) * side : (points[0] + points.at(-1)!) / 2
-  const positions = Array.from({ length: 5 }, (_, i) => center + side * (i - 2))
-  fingers.forEach((f, i) => {
-    positions[f] = points[i]
-  })
-  if (points.length > 1)
-    for (let i = 1; i < 5; i++)
-      if (!fingers.includes(i)) {
-        const low = fingers.filter((x) => x < i).at(-1)!,
-          high = fingers.find((x) => x > i)!
-        positions[i] = positions[low] + ((i - low) * (positions[high] - positions[low])) / (high - low)
-      }
-  return {
-    side,
-    center,
-    positions,
-    fingers,
-    pressed: sorted.map((n) => held.has(n)),
-    blacks: sorted.map(black),
-  }
-}
 
 // White-key units, thumb to little finger. Middle finger is longest;
 // the knuckle line and fingertips follow different arches.
@@ -68,7 +20,10 @@ function skeleton(p: Pose) {
       active = i >= 0,
       pressed = p.pressed[i]
     const k = [-0.83, -0.8, -0.1, 0.61, 1.23][f]
-    const x = active ? (p.positions[f] - p.center) * p.side : [-1.94, -0.94, -0.095, 0.738, 1.49][f]
+    const resting = [-1.94, -0.94, -0.095, 0.738, 1.49][f]
+    const x = active
+      ? (p.positions[f] - p.center) * p.side
+      : 0.62 * (p.positions[f] - p.center) * p.side + 0.38 * resting
     const y = fingertipY(p, i, f) - (pressed ? 0.12 : 0)
     const z = pressed ? 0.24 : active ? 0.44 : 0.68
     const r = fingerRadii[f]
@@ -100,7 +55,7 @@ function skeleton(p: Pose) {
         new T.Vector4(x, y, z, r * 0.81),
       )
     }
-    lights.push(pressed ? 1 : active ? 0.19 : 0)
+    lights.push(pressed ? 1 : active ? 0.24 : 0)
   }
   return { joints, lights }
 }
@@ -179,8 +134,9 @@ export function Hands({ poses, count, numbers }: { poses: Pose[]; count: number;
         }
       })
       const begin = performance.now()
+      const duration = data.some((p) => p.pressed.some(Boolean)) ? 56 : 110
       const animate = () => {
-        const t = Math.min(1, (performance.now() - begin) / 155)
+        const t = Math.min(1, (performance.now() - begin) / duration)
         actions.forEach((f) => f?.(1 - (1 - t) ** 3))
         renderer.render(scene, camera)
         if (t < 1) frame = requestAnimationFrame(animate)

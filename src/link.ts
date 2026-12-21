@@ -50,7 +50,7 @@ export function subscribe(
 let ctx: AudioContext | undefined
 export function unlock() {
   ctx ??= new AudioContext()
-  if (ctx.state === 'suspended') void ctx.resume()
+  if (ctx.state === 'suspended') return ctx.resume().catch(() => {})
 }
 const voices = new Set<OscillatorNode>()
 export function silence() {
@@ -76,6 +76,56 @@ export function play(notes: number[], duration: number) {
       osc.stop(now + duration + 0.35)
       voices.add(osc)
       osc.onended = () => voices.delete(osc)
+    }
+  }
+}
+
+// Schedule clicks against the audio clock instead of accumulating JS timer drift.
+export function clockMs() {
+  return ctx?.state === 'running' ? ctx.currentTime * 1000 : performance.now()
+}
+export function tick(accent: boolean, delayMs: number) {
+  if (!ctx || ctx.state !== 'running') return
+  const start = ctx.currentTime + Math.max(0, delayMs) / 1000
+  const osc = ctx.createOscillator(),
+    gain = ctx.createGain()
+  osc.frequency.value = accent ? 1480 : 960
+  gain.gain.setValueAtTime(0.001, start)
+  gain.gain.linearRampToValueAtTime(accent ? 0.23 : 0.15, start + 0.002)
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.067)
+  osc.connect(gain).connect(ctx.destination)
+  osc.start(start)
+  osc.stop(start + 0.072)
+  voices.add(osc)
+  osc.onended = () => voices.delete(osc)
+}
+
+// A demo note is released by the score clock, so changing speed mid-note
+// never retriggers its attack or cuts off a sustained voice.
+export function soundNote(note: number, count: number) {
+  const audio = ctx
+  if (!audio) return () => {}
+  const start = audio.currentTime
+  const nodes = [1, 2, 3].map((h) => {
+    const osc = audio.createOscillator(),
+      gain = audio.createGain()
+    const peak = 0.16 / (h * h * Math.sqrt(Math.max(1, count)))
+    osc.frequency.value = 440 * 2 ** ((note - 69) / 12) * h
+    gain.gain.setValueAtTime(0, start)
+    gain.gain.linearRampToValueAtTime(peak, start + 0.009)
+    gain.gain.setTargetAtTime(peak * 0.18, start + 0.009, 0.28)
+    osc.connect(gain).connect(audio.destination)
+    osc.start()
+    voices.add(osc)
+    osc.onended = () => voices.delete(osc)
+    return { osc, gain }
+  })
+  return () => {
+    const now = audio.currentTime
+    for (const { osc, gain } of nodes) {
+      if (!voices.has(osc)) continue
+      gain.gain.setTargetAtTime(0, Math.max(now, start + 0.01), 0.022)
+      osc.stop(now + 0.14)
     }
   }
 }

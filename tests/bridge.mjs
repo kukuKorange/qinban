@@ -69,6 +69,27 @@ try {
 
   await p.getByText('右手', { exact: true }).first().click()
   await delay(200)
+  await p.getByRole('button', { name: '节奏', exact: true }).click()
+  await p.waitForFunction(() => document.querySelector('.hold')?.dataset.state === '按下', undefined, {
+    timeout: 5500,
+  })
+  send([9, 60, 88])
+  await p.waitForFunction(() => document.querySelector('.hold')?.dataset.state === '按住', undefined, {
+    timeout: 1100,
+  })
+  await delay(200)
+  send([8, 60, 0])
+  await p.waitForFunction(() => document.querySelector('.hold')?.dataset.state === '早松', undefined, {
+    timeout: 1000,
+  })
+  const percent = () => p.locator('.rail').first().getAttribute('aria-valuenow')
+  const frozen = await percent()
+  assert.ok(+frozen > 10 && +frozen < 80)
+  await delay(65)
+  assert.equal(await percent(), frozen)
+  await p.getByRole('button', { name: '跟弹', exact: true }).click()
+  await p.getByTitle('重练').click()
+  console.log('PASS: MIDI note-on fills the hold bar, note-off freezes early release')
   const inputs = process.argv[2]
     ? readFileSync(process.argv[2], 'utf8')
         .split('\n')

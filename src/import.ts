@@ -8,7 +8,7 @@ export async function loadSong(file: File): Promise<Song> {
     bpm = 90,
     meter = '4/4'
   const frames = new Map<number, Frame>()
-  function note(pos: number, n: number, left: boolean, duration: number) {
+  function note(pos: number, n: number, left: boolean, duration: number, finger?: number) {
     if (
       !Number.isInteger(n) ||
       n < 21 ||
@@ -23,7 +23,16 @@ export async function loadSong(file: File): Promise<Song> {
       frames.get(beat) ?? ({ beat, left: [], right: [], duration: Math.max(0.1, duration) } as Frame)
     const hand = left ? f.left : f.right
     if (!hand.includes(n)) hand.push(n)
+    const lengths = (f.lengths ??= {})
+    lengths[n] = Math.max(lengths[n] ?? 0, duration, 1 / 96)
+    f.duration = Math.max(f.duration, lengths[n])
+    if (finger && Number.isInteger(finger) && finger >= 1 && finger <= 5) {
+      const hints = (f.fingering ??= {})
+      const group = (hints[left ? 'left' : 'right'] ??= {})
+      group[n] = finger
+    }
     frames.set(beat, f)
+    return f
   }
   if (/\.midi?$/i.test(file.name)) {
     const m = new Midi(buf)
@@ -64,6 +73,7 @@ export async function loadSong(file: File): Promise<Song> {
     meter = (read(xml, 'time beats') || 4) + '/' + (read(xml, 'time beat-type') || 4)
     const parts = xml.querySelectorAll('score-partwise > part')
     parts.forEach((part, index) => {
+      const ties = new Map<string, Frame>()
       let div = 1,
         start = 0
       for (const measure of part.querySelectorAll('measure')) {
@@ -91,13 +101,28 @@ export async function loadSong(file: File): Promise<Song> {
             time += dur
             end = Math.max(end, time)
           }
-          if (!el.querySelector('pitch') || el.querySelector('tie[type="stop"]')) continue
+          if (!el.querySelector('pitch')) continue
           const n =
             12 * (+read(el, 'octave') + 1) +
             'C D EF G A B'.indexOf(read(el, 'step')) +
             Number(read(el, 'alter'))
           const staff = read(el, 'staff')
-          note(prev, n, staff ? +staff === 2 : parts.length === 2 ? index === 1 : n < 60, dur)
+          const key = [staff, read(el, 'voice'), n].join('/')
+          const tied = el.querySelector('tie[type="stop"], tied[type="stop"]') && ties.get(key)
+          if (tied && tied.lengths) {
+            tied.lengths[n] = Math.max(tied.lengths[n], prev + dur - tied.beat)
+            tied.duration = Math.max(tied.duration, tied.lengths[n])
+            if (!el.querySelector('tie[type="start"], tied[type="start"]')) ties.delete(key)
+            continue
+          }
+          const frame = note(
+            prev,
+            n,
+            staff ? +staff === 2 : parts.length === 2 ? index === 1 : n < 60,
+            dur,
+            Number(read(el, 'technical fingering')),
+          )
+          if (frame && el.querySelector('tie[type="start"], tied[type="start"]')) ties.set(key, frame)
         }
         start = end
       }

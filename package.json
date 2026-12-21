@@ -1,6 +1,6 @@
 {
   "name": "qinban",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "type": "module",
   "private": true,
   "scripts": {
@@ -10,7 +10,8 @@
     "start": "npm run mac && open mac/琴伴.app",
     "test": "node --test tests/*.test.ts",
     "test:bridge": "bash tests/bridge.sh",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "test:teaching": "node tests/teaching.mjs"
   },
   "dependencies": {
     "@tonejs/midi": "2.0.28",
