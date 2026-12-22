@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="480" viewBox="0 0 960 480" preserveAspectRatio="none">
+  <!-- One static, seamless grain tile. Its transparent fibres pick up the wood stain below. -->
+  <filter id="grain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".003125 .025" numOctaves="3" seed="29" stitchTiles="stitch" result="growth"/>
+    <feTurbulence type="fractalNoise" baseFrequency=".01042 .34" numOctaves="3" seed="12" stitchTiles="stitch" result="fibres"/>
+    <feComposite in="growth" in2="fibres" operator="arithmetic" k2=".42" k3=".58" result="rings"/>
+    <feTurbulence type="fractalNoise" baseFrequency=".00208 .008333" numOctaves="2" seed="17" stitchTiles="stitch" result="warp"/>
+    <feDisplacementMap in="rings" in2="warp" scale="18" xChannelSelector="R" yChannelSelector="G"/>
+    <feColorMatrix values="0 0 0 0 .26  0 0 0 0 .108  0 0 0 0 .03  1.05 0 0 0 -.385"/>
+  </filter>
+  <rect width="100%" height="100%" filter="url(#grain)"/>
+</svg>

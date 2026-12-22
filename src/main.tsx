@@ -609,28 +609,16 @@ function App() {
         <div className="titlebar">
           <div className="song-info">
             <div className="cover" aria-hidden="true">
-              <svg viewBox="0 0 60 60">
-                {Array.from({ length: 10 }, (_, i) => (
-                  <path
-                    key={i}
-                    d={
-                      'M-4 ' +
-                      (16 + i * 3) +
-                      ' C17 ' +
-                      (16 + i * 3) +
-                      ' 19 ' +
-                      (53 - i * 3) +
-                      ' 35 ' +
-                      (38 - i * 2) +
-                      ' S52 ' +
-                      (6 + i * 4) +
-                      ' 66 ' +
-                      (7 + i * 4)
-                    }
-                  />
-                ))}
+              <svg viewBox="0 0 60 60" fill="none">
+                <rect x="10" y="5" width="45" height="50" rx="3" stroke="#f3ce8d" strokeWidth=".85" />
+                <path d="M14 14v-5h5m27 0h5v5M14 46v5h5m27 0h5v-5" stroke="#e9b974" strokeWidth="1" />
+                <g fill="#ffe3a7" stroke="none">
+                  <path d="M28 21l15-4v18c0 6-10 8-10 3 0-3 4-5 8-5V23l-11 3v12c0 6-10 8-10 3 0-3 4-5 8-5Z" />
+                  <path d="M21 18q.5 5 4.5 5-4 .5-4.5 5-.5-4.5-4.5-5 4 0 4.5-5m26 9q0 3 3 3-3 0-3 3 0-3-3-3 3 0 3-3" />
+                  <circle cx="27" cy="15" r="1" />
+                  <circle cx="37" cy="46" r="1" />
+                </g>
               </svg>
-              <Music2 />
             </div>
             <div>
               <button className="song" onClick={() => show('library')}>

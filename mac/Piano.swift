@@ -1,9 +1,36 @@
 import AppKit
 import SwiftUI
 
-let mint = Color(red: 0.36, green: 0.91, blue: 0.78)
-let ink = Color(red: 0.055, green: 0.09, blue: 0.15)
-let gold = Color(red: 1, green: 0.77, blue: 0.37)
+private let walnut = Color(red: 0.48, green: 0.23, blue: 0.10)
+private let ink = Color(red: 0.2, green: 0.13, blue: 0.09)
+private let paper = Color(red: 1, green: 0.981, blue: 0.934)
+private let spruce = Color(red: 0.12, green: 0.36, blue: 0.26)
+private let gold = Color(red: 1, green: 0.83, blue: 0.51)
+private let jade = Color(red: 0.49, green: 0.88, blue: 0.71)
+
+// Draw a fixed, lightly grained maple surface independently of incoming MIDI.
+private struct Maple: View {
+  var body: some View {
+    LinearGradient(
+      colors: [Color(red: 1, green: 0.95, blue: 0.86), Color(red: 0.94, green: 0.81, blue: 0.65)],
+      startPoint: .topLeading, endPoint: .bottomTrailing
+    ).overlay {
+      Canvas { context, size in
+        var fibres = Path()
+        for i in 0..<Int(size.height) {
+          let n = CGFloat(i)
+          let y = n + sin(n * 23.3) * 2
+          let bend = 10 * sin(n * 0.043) + 3 * cos(n * 0.15)
+          fibres.move(to: CGPoint(x: 0, y: y))
+          fibres.addCurve(to: CGPoint(x: size.width, y: y + sin(n * 0.1) * 6),
+            control1: CGPoint(x: size.width * 0.33, y: y + bend),
+            control2: CGPoint(x: size.width * 0.7, y: y - bend))
+        }
+        context.stroke(fibres, with: .color(walnut.opacity(0.064)), lineWidth: 0.5)
+      }
+    }
+  }
+}
 let pitches = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
 let degrees = ["1", "♯1", "2", "♯2", "3", "4", "♯4", "5", "♯5", "6", "♯6", "7"]
 func name(_ n: Int) -> String { pitches[n % 12] + String(n / 12 - 1) }
@@ -95,7 +122,7 @@ struct Keys: View {
   func key(_ n: Int, _ black: Bool, _ w: CGFloat, _ h: CGFloat) -> some View {
     let active = game.held.contains(n)
     let wanted = game.target.contains(n)
-    let color = active ? mint : wanted ? gold : black ? ink : Color(white: 0.94)
+    let color = active ? jade : wanted ? gold : black ? Color(white: 0.1) : paper
     return RoundedRectangle(cornerRadius: 3).fill(color)
       .overlay(alignment: .bottom) {
         if active || wanted || n % 12 == 0 {
@@ -124,9 +151,9 @@ struct Studio: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 22) {
       HStack {
-        Image(systemName: "pianokeys").foregroundColor(mint).font(.title)
-        Text("琴伴").font(.title2.bold())
-        Text("  /  MIDI 练习室 · 0.8").foregroundStyle(.secondary)
+        Image(systemName: "pianokeys").foregroundColor(walnut).font(.title)
+        Text("琴伴").font(.system(.title2, design: .serif).bold())
+        Text("  /  MIDI 练习室 · 0.8.1").foregroundStyle(.secondary)
         Spacer()
         Button("AI 老师") { coach = true }.popover(isPresented: $coach) { CoachSettings() }
         Button("网页版") { if let url = URL(string: bridge.local) { NSWorkspace.shared.open(url) } }
@@ -134,7 +161,7 @@ struct Studio: View {
         Button("连接 iPad · \(bridge.clients)") { pairing = true }.popover(isPresented: $pairing) {
           ConnectPanel()
         }
-        Circle().fill(model.status == 1 ? mint : gold).frame(width: 8, height: 8)
+        Circle().fill(model.status == 1 ? spruce : walnut).frame(width: 8, height: 8)
         Text(
           model.status == 1
             ? "GENERAL Piano   已连接" : model.status < 0 ? "MIDI 连接异常" : "等待 GENERAL Piano"
@@ -146,8 +173,8 @@ struct Studio: View {
             model.choose(idx)
           } label: {
             Text(modes[idx]).fontWeight(.medium).padding(.horizontal, 17).padding(.vertical, 9)
-              .background(idx == g.mode ? mint : .white.opacity(0.07), in: Capsule())
-              .foregroundColor(idx == g.mode ? ink : .white)
+              .background(idx == g.mode ? walnut : paper.opacity(0.75), in: Capsule())
+              .foregroundColor(idx == g.mode ? paper : ink)
           }.buttonStyle(.plain)
         }
         Spacer()
@@ -162,7 +189,7 @@ struct Studio: View {
             ForEach(g.held.sorted(), id: \.self) { n in
               VStack(spacing: 3) {
                 Text(degrees[n % 12]).font(.system(size: 38, weight: .semibold, design: .rounded))
-                  .foregroundColor(mint)
+                  .foregroundColor(spruce)
                 Text(name(n)).font(.caption.monospaced())
               }
             }
@@ -177,42 +204,47 @@ struct Studio: View {
               let isNow = idx == g.step
               Text(g.score[idx].sorted(by: >).map { degrees[$0 % 12] }.joined(separator: "\n"))
                 .font(.system(size: g.mode == 1 ? 29 : 19, weight: .semibold, design: .rounded))
-                .foregroundColor(isNow ? ink : idx < g.step ? mint : .white.opacity(0.64))
+                .foregroundColor(isNow ? ink : idx < g.step ? spruce : ink.opacity(0.75))
                 .frame(maxWidth: .infinity).frame(height: 80)
                 .background(
-                  isNow ? gold : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+                  isNow ? gold : walnut.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
             }
           }
         }
-        Text(hint).foregroundColor(g.done ? mint : gold).font(.body.weight(.medium))
+        Text(hint).foregroundColor(g.done ? spruce : walnut).font(.body.weight(.medium))
       }.padding(22).frame(maxWidth: .infinity, alignment: .leading).background(
-        .white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16))
+        paper, in: RoundedRectangle(cornerRadius: 14))
+        .shadow(color: ink.opacity(0.09), radius: 5, y: 3)
       HStack {
         Text("按下  " + (g.held.isEmpty ? "—" : label(g.held))).lineLimit(1).minimumScaleFactor(0.6)
-          .foregroundColor(mint)
+          .foregroundColor(spruce)
         Spacer()
         Text("力度  \(g.velocity)").monospacedDigit()
-        ProgressView(value: Double(g.velocity), total: 127).frame(width: 90).tint(mint)
+        ProgressView(value: Double(g.velocity), total: 127).frame(width: 90).tint(spruce)
         Picker("", selection: $model.range) {
           Text("88 键").tag(88)
           Text("61 键").tag(61)
         }.frame(width: 96)
       }
-      Keys(game: g, range: model.range).frame(minHeight: 138, maxHeight: 270)
+      Keys(game: g, range: model.range).frame(minHeight: 126, maxHeight: 248)
+        .padding(12)
+        .background(LinearGradient(colors: [walnut, ink, walnut], startPoint: .top, endPoint: .bottom),
+          in: RoundedRectangle(cornerRadius: 12))
+        .shadow(color: ink.opacity(0.2), radius: 4, y: 3)
       HStack {
-        Text("●  目标键").foregroundColor(gold)
-        Text("   ●  实际按键").foregroundColor(mint)
+        Circle().fill(gold).frame(width: 10, height: 10).overlay(Circle().stroke(walnut.opacity(0.5)))
+        Text("目标键")
+        Circle().fill(jade).frame(width: 10, height: 10).overlay(Circle().stroke(spruce.opacity(0.5)))
+        Text("实际按键")
         Spacer()
         Text("关闭窗口继续转发 MIDI   ·   ⌘Q 退出琴伴").foregroundStyle(.secondary)
         Button("清除亮键") { model.g.clear() }
       }.font(.callout)
     }.padding(28).frame(minWidth: 870, maxWidth: .infinity, minHeight: 610, maxHeight: .infinity)
-      .background(
-        LinearGradient(
-          colors: [Color(red: 0.08, green: 0.16, blue: 0.21), ink], startPoint: .topLeading,
-          endPoint: .bottomTrailing)
-      )
-      .preferredColorScheme(.dark).onAppear { model.start() }
+      .background(Maple())
+      .foregroundStyle(ink)
+      .tint(walnut)
+      .preferredColorScheme(.light).onAppear { model.start() }
   }
 }
 final class Delegate: NSObject, NSApplicationDelegate {
