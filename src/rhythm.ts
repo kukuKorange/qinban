@@ -26,6 +26,15 @@ export class RhythmJudge {
   }
   tolerance: number
   window: number
+  // Targets are measured from the score origin. Scale them with the clock
+  // without losing hits, consumption state, or notes already held in beats.
+  retime(quarter: number) {
+    if (quarter === this.quarter) return
+    for (const t of this.targets) t.time = (t.time / this.quarter) * quarter
+    this.quarter = quarter
+    this.window = Math.min(240, quarter * 0.42)
+    this.tolerance = Math.min(85, quarter * 0.14)
+  }
   constructor(song: Song, hand: Hand, first: number, last: number, origin: number, msPerBeat: number) {
     this.origin = origin
     this.quarter = msPerBeat
@@ -73,9 +82,12 @@ export class RhythmJudge {
     return { mark, ms: Math.round(diff), note, frame: best.frame }
   }
 }
+export function pulsesPerBar(song: Song) {
+  const [num, den] = song.meter.split('/').map(Number)
+  return den === 8 && num >= 6 && num % 3 === 0 ? num / 3 : num
+}
 export function grid(song: Song, index: number, end: number, bpm: number, loopEnd?: number) {
   const quarter = 60000 / bpm
-  const [num, den] = song.meter.split('/').map(Number)
   const origin = Math.floor(song.frames[index].beat / song.beats) * song.beats
   const first = song.frames.findIndex((f) => f.beat >= origin)
   let finish = song.frames[end].beat
@@ -86,8 +98,7 @@ export function grid(song: Song, index: number, end: number, bpm: number, loopEn
     }
   }
   const bars = Math.max(1, Math.ceil(((loopEnd ?? finish) - origin) / song.beats - 1e-8))
-  const compound = den === 8 && num >= 6 && num % 3 === 0
-  const pulses = compound ? num / 3 : num
+  const pulses = pulsesPerBar(song)
   const pulse = (song.beats * quarter) / pulses
   return {
     quarter,

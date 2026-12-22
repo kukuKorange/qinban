@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Sparkles,
+  Metronome,
+  Piano,
+  AudioLines,
   BookOpen,
   Check,
   ChevronDown,
@@ -34,10 +36,12 @@ import { HoldBars } from './HoldBars'
 import { spans } from './duration'
 import { useDemo } from './useDemo'
 import { PracticeLog, type Report } from './coach'
+import { Recorder } from './Recorder'
 import { CoachPanel } from './CoachPanel'
 import { BeatStrip } from './BeatStrip'
 import { practiceLibrary } from './library'
 import './style.css'
+import './studio.css'
 
 const list = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
 const choices = [
@@ -71,8 +75,10 @@ function App() {
   }, [pairing])
   const [log] = useState(() => new PracticeLog())
   const [report, setReport] = useState<Report | null>(null)
-  const rhythm = useRhythm(log)
-  const timed = rhythm.view.active
+  const [recording, setRecording] = useState(false)
+  const [autoReview, setAutoReview] = useState(false)
+  const [requestOnOpen, setRequestOnOpen] = useState(false)
+  const [clickDemo, setClickDemo] = useState(false)
   const [numbers, setNumbers] = useState(true)
   const [songs, setSongs] = useState(books),
     [song, setSong] = useState(books[0])
@@ -119,7 +125,10 @@ function App() {
   const timeline = useMemo(() => spans(frames, mode), [frames, mode])
   const emptyHand = repeat && nextTarget(frames, mode, start, end) > end
   const playback = useDemo(
-    frames,
+    song,
+    mode,
+    log,
+    clickDemo,
     timeline,
     tempo,
     sound,
@@ -129,7 +138,14 @@ function App() {
       current.current = i
       setIndex(i)
     },
+    () => finishRecording(true),
   )
+  const effectiveBpm = tempo * playback.speed
+  const rhythm = useRhythm(log, effectiveBpm)
+  const timed = rhythm.view.active
+  useEffect(() => {
+    log.rate(log.source === '跟弹' ? tempo : effectiveBpm)
+  }, [tempo, effectiveBpm, log])
   const { playing: demo, active: demoRef } = playback
   const plans = useMemo(
     () => ({ left: planHand(frames, 'left'), right: planHand(frames, 'right') }),
@@ -138,7 +154,6 @@ function App() {
   rhythm.muted.current = !sound
   const online = connection === 'GENERAL Piano'
   function release() {
-    log.split()
     for (const n of gate.held) keyFeedback.current?.paint(n, false)
     gate.clear()
     setHeld([])
@@ -153,7 +168,7 @@ function App() {
     silence()
   }
   function seek(n: number) {
-    log.split()
+    finishRecording(false)
     stop()
     gate.seek()
     current.current = n
@@ -170,14 +185,20 @@ function App() {
     }
     const at = performance.now()
     const fresh = v > 0 && !gate.held.has(n)
-    if (!v) log.release(n, at)
-    if (rhythm.active.current) {
+    const beat = demoRef.current
+      ? playback.position()
+      : rhythm.active.current
+        ? rhythm.position()
+        : undefined
+    if (fresh && !panel && !document.hidden) log.key(n, v, touch, at)
+    if (!v) log.release(n, at, beat)
+    if (demoRef.current || rhythm.active.current) {
       if (fresh) {
-        const feedback = rhythm.press(n)
+        const feedback = demoRef.current ? playback.press(n) : rhythm.press(n)
         if (feedback) {
           const frame = feedback.frame ?? Math.min(i, last)
           const span = timeline[frame].find((s) => s.frame === frame && s.note === n)
-          log.press(song, mode, tempo, frame, n, v, touch, at, feedback, span && span.until - span.from)
+          log.press(frame, n, at, feedback, span && span.until - span.from, beat)
         }
       }
       if (!v) rhythm.release(n)
@@ -187,22 +208,14 @@ function App() {
     }
     if (fresh && need.length) {
       const span = timeline[i].find((s) => s.frame === i && s.note === n)
-      log.press(
-        song,
-        mode,
-        tempo,
-        i,
-        n,
-        v,
-        touch,
-        at,
-        need.includes(n) ? '跟弹' : '错音',
-        span && span.until - span.from,
-      )
+      log.press(i, n, at, need.includes(n) ? '跟弹' : '错音', span && span.until - span.from)
     }
     const ok = gate.push(n, v > 0, need)
     setHeld([...gate.held].sort((a, b) => a - b))
-    if (!ok) return
+    if (!ok) {
+      if (!v && i > last && !gate.held.size && log.active) finishRecording(true)
+      return
+    }
     log.completeGroup()
     clearTimeout(contactTimer.current)
     setContact({ frame: i, notes: need })
@@ -227,8 +240,11 @@ function App() {
     }
   }
   const incoming = useRef(input)
-  const pauseRef = useRef(pauseAtTarget)
-  pauseRef.current = pauseAtTarget
+  const pauseRef = useRef(() => {})
+  pauseRef.current = () => {
+    finishRecording(false)
+    pauseAtTarget()
+  }
   useEffect(() => {
     const cancel = subscribe(
       setConnection,
@@ -260,7 +276,6 @@ function App() {
   }, [])
   const loading = useRef<HTMLInputElement>(null)
   function select(s: Song) {
-    log.reset()
     seek(0)
     setSong(s)
     setTempo(s.bpm)
@@ -282,13 +297,49 @@ function App() {
     }
   }
   function switchHand(h: Hand) {
-    log.reset()
     const first = frames.findIndex((f) => required(f, h).length)
     if (first < 0) return
     setMode(h)
     seek(first)
     setRepeat(false)
     setSection(null)
+  }
+  function startRecording() {
+    if (done || rhythm.view.finished) go(repeat ? start : 0)
+    const source = demoRef.current ? '示范' : rhythm.active.current ? '节奏' : '跟弹'
+    const pos = demoRef.current
+      ? playback.position()
+      : rhythm.active.current
+        ? rhythm.position()
+        : -Infinity
+    log.begin(song, mode, source === '跟弹' ? tempo : effectiveBpm, source, pos)
+    setRecording(true)
+    setPanel(null)
+  }
+  function finishRecording(open: boolean) {
+    if (!log.active) return
+    const result = log.finish()
+    setRecording(false)
+    setReport(result)
+    if (open) {
+      setRequestOnOpen(autoReview && !!result)
+      setPanel('coach')
+    }
+  }
+  function stopRecording() {
+    finishRecording(true)
+    pauseAtTarget()
+  }
+  // Recording can be armed before selecting playback. Never mix two timing
+  // models in one review or replace a take when the user switches modes.
+  function enterMode(source: '示范' | '节奏') {
+    if (!log.active) return true
+    if (log.count) {
+      stopRecording()
+      return false
+    }
+    log.begin(song, mode, effectiveBpm, source)
+    return true
   }
   function pauseAtTarget() {
     stopBacking()
@@ -303,6 +354,7 @@ function App() {
   }
   const rhythmOrigin = useRef(0)
   function beginRhythm(again = false) {
+    if (!enterMode('节奏')) return
     const first = repeat ? start : again ? rhythmOrigin.current : done ? 0 : index
     rhythmOrigin.current = first
     stop()
@@ -313,7 +365,7 @@ function App() {
       mode,
       first,
       repeat ? end : last,
-      tempo,
+      effectiveBpm,
       repeat,
       (i) => {
         current.current = i
@@ -323,11 +375,13 @@ function App() {
         gate.seek()
         current.current = last + 1
         setIndex(last + 1)
+        finishRecording(true)
       },
       repeat ? range[1] * song.beats : undefined,
     )
   }
   function endRhythm() {
+    finishRecording(true)
     rhythm.finish()
     gate.seek()
     const j = nextTarget(frames, mode, current.current, repeat ? end : last)
@@ -336,6 +390,10 @@ function App() {
   }
   function follow() {
     unlock()
+    if (log.active && (timed || demo)) {
+      stopRecording()
+      return
+    }
     if (timed) {
       endRhythm()
       rhythm.reset()
@@ -355,11 +413,12 @@ function App() {
   function toggle() {
     unlock()
     setBad(null)
-    rhythm.reset()
     if (demo) {
-      pauseAtTarget()
+      stopRecording()
       return
     }
+    if (!enterMode('示范')) return
+    rhythm.reset()
     stopBacking()
     silence()
     const first = repeat ? start : 0
@@ -377,10 +436,15 @@ function App() {
     seek(inside && next > last ? nextTarget(frames, mode, start, end) : next)
   }
   function show(p: keyof typeof titles) {
+    if (p === 'coach' && log.active) {
+      stopRecording()
+      return
+    }
+    finishRecording(false)
     pauseAtTarget()
     if (p === 'coach') {
+      setRequestOnOpen(false)
       setReport(log.report())
-      log.split()
     }
     setPanel(p)
     setError('')
@@ -498,8 +562,15 @@ function App() {
       return
     }
     const f = frames[current.current]
-    if (v && f && !demoRef.current && required(f, mode).includes(n)) setBad(null)
-    if (v && f && !demoRef.current && required(f, mode).length && !required(f, mode).includes(n)) {
+    if (v && !panel && f && !demoRef.current && required(f, mode).includes(n)) setBad(null)
+    if (
+      v &&
+      !panel &&
+      f &&
+      !demoRef.current &&
+      required(f, mode).length &&
+      !required(f, mode).includes(n)
+    ) {
       setBad(n)
       clearTimeout(badTimer.current)
       badTimer.current = window.setTimeout(() => setBad(null), 450)
@@ -520,10 +591,6 @@ function App() {
           琴伴 <small>QINBAN</small>
         </div>
         <div className="tools">
-          <button className="coach-open" onClick={() => show('coach')}>
-            <Sparkles />
-            AI 点评
-          </button>
           <button onClick={() => show('library')}>
             <BookOpen />
             曲库
@@ -540,30 +607,52 @@ function App() {
       </header>
       <main>
         <div className="titlebar">
-          <div>
-            <button className="song" onClick={() => show('library')}>
-              {song.title}
-              <ChevronDown />
-            </button>
-            <div className="metadata">
-              {song.author}
-              <i />1 = C<i />
-              {song.meter}
-              <i />♩ = {tempo}
+          <div className="song-info">
+            <div className="cover" aria-hidden="true">
+              <svg viewBox="0 0 60 60">
+                {Array.from({ length: 10 }, (_, i) => (
+                  <path
+                    key={i}
+                    d={
+                      'M-4 ' +
+                      (16 + i * 3) +
+                      ' C17 ' +
+                      (16 + i * 3) +
+                      ' 19 ' +
+                      (53 - i * 3) +
+                      ' 35 ' +
+                      (38 - i * 2) +
+                      ' S52 ' +
+                      (6 + i * 4) +
+                      ' 66 ' +
+                      (7 + i * 4)
+                    }
+                  />
+                ))}
+              </svg>
+              <Music2 />
+            </div>
+            <div>
+              <button className="song" onClick={() => show('library')}>
+                {song.title}
+                <ChevronDown />
+              </button>
+              <div className="metadata">
+                {song.author}
+                <i />1 = C<i />
+                {song.meter}
+                <i />♩ = {tempo}
+              </div>
             </div>
           </div>
-          <div className="seg">
-            {choices.map(([key, title]) => (
-              <button
-                key={key}
-                disabled={!frames.some((f) => required(f, key).length)}
-                className={mode === key ? 'selected' : ''}
-                onClick={() => switchHand(key)}
-              >
-                {title}
-              </button>
-            ))}
-          </div>
+          <Recorder
+            active={recording}
+            log={log}
+            start={startRecording}
+            stop={stopRecording}
+            automatic={autoReview}
+            open={() => show('coach')}
+          />
         </div>
         <section className="sheet">
           <div className="sheet-top">
@@ -571,10 +660,22 @@ function App() {
               <span />
               数字简谱
             </strong>
-            <div>
+            <div className="seg">
+              {choices.map(([key, title]) => (
+                <button
+                  key={key}
+                  disabled={recording || !frames.some((f) => required(f, key).length)}
+                  className={mode === key ? 'selected' : ''}
+                  onClick={() => switchHand(key)}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+            <div className="nav-bars">
               <button
                 title="上一小节"
-                disabled={bar === 0}
+                disabled={recording || bar === 0}
                 onClick={() => go(frames.findIndex((f) => f.beat >= (bar - 1) * song.beats))}
               >
                 <ChevronLeft />
@@ -584,7 +685,7 @@ function App() {
               </span>
               <button
                 title="下一小节"
-                disabled={bar + 1 >= total}
+                disabled={recording || bar + 1 >= total}
                 onClick={() => go(frames.findIndex((f) => f.beat >= (bar + 1) * song.beats))}
               >
                 <ChevronRight />
@@ -599,7 +700,10 @@ function App() {
             {visible.map((f, j) => (
               <button
                 key={f.i}
-                onClick={() => go(f.i)}
+                aria-disabled={recording}
+                onClick={() => {
+                  if (!log.active) go(f.i)
+                }}
                 className={
                   'beat ' +
                   (f.i === index ? 'now ' : f.i < index ? 'past ' : '') +
@@ -635,37 +739,44 @@ function App() {
         </section>
         <div className="transport">
           <div className="group">
-            <button className="circle" title="重练" onClick={() => go(repeat ? start : 0)}>
+            <button
+              className="circle"
+              title="重练"
+              disabled={recording}
+              onClick={() => go(repeat ? start : 0)}
+            >
               <RotateCcw />
             </button>
-            <button
-              className={'follow ' + (!demo && !timed && !rhythm.view.finished ? 'primary' : '')}
-              aria-pressed={!demo && !timed && !rhythm.view.finished}
-              title="弹对再继续，和弦需按齐"
-              onClick={follow}
-            >
-              跟弹
-            </button>
-            <button
-              className={'rhythm ' + (timed ? 'primary' : '')}
-              aria-pressed={timed}
-              onClick={() => (timed ? endRhythm() : beginRhythm())}
-              title="一小节预备，按拍连续练习"
-            >
-              {timed ? '结束' : '节奏'}
-            </button>
-            <button
-              className={'preview ' + (demo ? 'primary' : '')}
-              disabled={emptyHand}
-              title={emptyHand ? '循环范围内没有所选手的音符' : '示范所选声部'}
-              onClick={toggle}
-            >
-              {demo ? <Pause /> : <Play fill="currentColor" />}
-              {demo ? '暂停' : '示范'}
-            </button>
+            <div className="modes">
+              <button
+                className={'follow ' + (!demo && !timed && !rhythm.view.finished ? 'primary' : '')}
+                aria-pressed={!demo && !timed && !rhythm.view.finished}
+                title="弹对再继续，和弦需按齐"
+                onClick={follow}
+              >
+                <Piano /> 跟弹
+              </button>
+              <button
+                className={'rhythm ' + (timed ? 'primary' : '')}
+                aria-pressed={timed}
+                onClick={() => (timed ? endRhythm() : beginRhythm())}
+                title="一小节预备，按拍连续练习"
+              >
+                <AudioLines /> {timed ? '结束' : '节奏'}
+              </button>
+              <button
+                className={'preview ' + (demo ? 'primary' : '')}
+                disabled={emptyHand}
+                title={emptyHand ? '循环范围内没有所选手的音符' : '示范所选声部'}
+                onClick={toggle}
+              >
+                {demo ? <Pause /> : <Play fill="currentColor" />}
+                {demo ? '暂停' : '示范'}
+              </button>
+            </div>
             <select
               className="speed"
-              title="示范倍速"
+              title="示范与节奏练习倍速"
               aria-label="示范倍速"
               value={playback.speed}
               onChange={(e) => playback.setSpeed(+e.target.value)}
@@ -679,7 +790,7 @@ function App() {
             <button
               className={'loop ' + (repeat ? 'on' : '')}
               title="循环练习"
-              disabled={timed || emptyRange}
+              disabled={timed || recording || emptyRange}
               onClick={() => {
                 if (!repeat && (index < start || index > end)) go(start)
                 setRepeat(!repeat)
@@ -690,13 +801,28 @@ function App() {
             </button>
           </div>
           <div className="tempo">
-            <button title="减速" disabled={timed} onClick={() => setTempo(Math.max(30, tempo - 4))}>
+            <button
+              className={'click-toggle ' + (clickDemo || timed ? 'on' : '')}
+              aria-pressed={clickDemo || timed}
+              title="示范节拍器"
+              disabled={timed}
+              onClick={() => setClickDemo(!clickDemo)}
+            >
+              <Metronome />
+              <span>节拍</span>
+            </button>
+            <button title="减速" onClick={() => setTempo(Math.max(30, tempo - 4))}>
               <Minus />
             </button>
             <b>
               {tempo} <small>BPM</small>
+              {playback.speed !== 1 && (
+                <em>
+                  {demo || timed ? '实际' : '示范'} {+effectiveBpm.toFixed(2)}
+                </em>
+              )}
             </b>
-            <button title="加速" disabled={timed} onClick={() => setTempo(Math.min(220, tempo + 4))}>
+            <button title="加速" onClick={() => setTempo(Math.min(220, tempo + 4))}>
               <Plus />
             </button>
           </div>
@@ -717,6 +843,20 @@ function App() {
             </button>
           </div>
         </div>
+        {demo && (
+          <div className="demo-clock">
+            <div className="beatlights" aria-label={'第 ' + (playback.light + 1) + ' 拍'}>
+              {list(1, playback.count).map((n) => (
+                <i key={n} className={n === playback.light + 1 ? 'lit' : ''}>
+                  {n}
+                </i>
+              ))}
+            </div>
+            <strong>{+effectiveBpm.toFixed(2)} BPM</strong>
+            <span>{clickDemo && sound ? '节拍器已开' : '视觉节拍'}</span>
+            {recording && <small>只录制你的按键</small>}
+          </div>
+        )}
         {(timed || rhythm.view.finished) && (
           <BeatStrip
             view={rhythm.view}
@@ -735,7 +875,7 @@ function App() {
               )}
               limit={repeat ? range[1] * song.beats : Infinity}
               demo={demo}
-              quarter={demo ? playback.quarter : 60000 / tempo}
+              quarter={playback.quarter}
               position={demo ? playback.position : rhythm.position}
               hit={rhythm.hit}
             />
@@ -765,7 +905,12 @@ function App() {
                   <span>右手</span>
                 </>
               )}
-              <span>力度 {velocity || '—'}</span>
+              <span className="velocity">
+                力度 {velocity || '—'}{' '}
+                <i>
+                  <b style={{ width: (velocity / 127) * 100 + '%' }} />
+                </i>
+              </span>
             </div>
           </div>
           <div
@@ -832,6 +977,19 @@ function App() {
                 report={report}
                 log={log}
                 paired={!!pairing}
+                automatic={autoReview}
+                setAutomatic={setAutoReview}
+                requestOnOpen={requestOnOpen}
+                remove={() => {
+                  log.reset()
+                  setReport(null)
+                }}
+                sameSong={
+                  song.title === report?.title &&
+                  song.frames.length === report?.songLength &&
+                  mode === report?.hand
+                }
+                start={startRecording}
                 practice={(bar) => {
                   const j = frames.findIndex(
                     (f) => Math.floor(f.beat / song.beats) + 1 === bar && required(f, mode).length,
@@ -938,7 +1096,7 @@ function App() {
                   {emptyRange ? '该范围内没有音符' : '从第 ' + range[0] + ' 小节开始循环'}
                 </button>
                 <p>
-                  单手示范只显示和播放所选声部。示范旁的倍速可以随时调整，只改变示范速度。时长条的白线按乐谱移动，彩条随按键填充，满格时松开。秒数是目标时长。
+                  单手示范只显示和播放所选声部。倍速同步调整示范和节奏练习，点节拍器图标可为示范加上拍声。时长条的白线按乐谱移动，彩条随按键填充，满格时松开。秒数是目标时长。
                 </p>
                 <p>
                   节奏练习先数一小节，再连续走谱。节拍器首拍重音，正确音提前为抢拍、落后为拖拍。音量键同时控制节拍器，计时包含设备和网络延迟。

@@ -1,16 +1,47 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { soundNote } from './link'
-import type { Frame } from './score'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { soundNote, tick } from './link'
+import type { Song, Hand } from './score'
+import { RhythmJudge, pulsesPerBar } from './rhythm'
+import type { PracticeLog } from './coach'
 import type { Span } from './duration'
 
 export function useDemo(
-  frames: Frame[],
+  song: Song,
+  hand: Hand,
+  log: PracticeLog,
+  metronome: boolean,
   timeline: Span[][],
   tempo: number,
   sound: boolean,
   range: [number, number, number] | null,
   locate: (index: number) => void,
+  completed: () => void,
 ) {
+  const frames = song.frames
+  const count = pulsesPerBar(song)
+  const pulse = song.beats / count
+  const lastClick = useRef(-1)
+  const [light, setLight] = useState(0)
+  const judge = useRef<RhythmJudge | null>(null)
+  function round(first: number, beat: number) {
+    log.round()
+    const j = new RhythmJudge(song, hand, first, range?.[1] ?? frames.length - 1, beat, quarter)
+    j.onMiss = (i) => log.miss(i)
+    judge.current = j
+    lastClick.current = Math.floor(beat / pulse) - 1
+    beatTick(beat)
+  }
+  function beatTick(beat: number) {
+    const i = Math.floor(beat / pulse)
+    if (i === lastClick.current) return
+    lastClick.current = i
+    setLight(i % count)
+    if (metronome && sound && (beat - i * pulse) * quarter < 80) tick(i % count === 0, 0)
+  }
+  function press(n: number) {
+    const j = judge.current
+    return j?.press(n, (position() - j.origin) * j.quarter)
+  }
   // Skip the silent part's attacks without shortening the rests between our own.
   const { next, endBeat } = useMemo(() => {
     const next = Array<number>(frames.length + 1)
@@ -40,6 +71,7 @@ export function useDemo(
     for (const release of voices.current.values()) release()
     voices.current.clear()
     active.current = false
+    judge.current = null
   }
   function stop() {
     clear()
@@ -47,7 +79,7 @@ export function useDemo(
     setKeys([])
   }
   useEffect(() => clear, [])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const c = clock.current
     // Re-anchor the clock at the current fraction of the note on live speed changes.
     if (active.current) {
@@ -55,6 +87,7 @@ export function useDemo(
       c.time = performance.now()
     }
     c.quarter = quarter
+    judge.current?.retime(quarter)
   }, [quarter])
   function strike(i: number) {
     const c = clock.current
@@ -74,10 +107,13 @@ export function useDemo(
     const last = range?.[1] ?? frames.length - 1
     const edge = range?.[2] ?? endBeat
     const following = next[c.index + 1]
+    const j = judge.current
+    if (j) j.expire(beat >= edge ? Infinity : (beat - j.origin) * j.quarter)
     if (beat >= edge) {
       if (!range) {
         stop()
         locate(frames.length)
+        completed()
         return
       }
       for (const release of voices.current.values()) release()
@@ -86,11 +122,13 @@ export function useDemo(
       c.first = next[range[0]]
       c.beat = frames[range[0]].beat
       c.index = range[0] - 1
+      round(c.first, c.beat)
       setKeys([])
       locate(c.first)
       if (c.first <= last && frames[c.first].beat <= c.beat) strike(c.first)
       return
     }
+    beatTick(beat)
     let changed = false
     for (const s of timeline[c.index] ?? []) {
       // Leave a brief visible lift before another attack, even for legato repeats.
@@ -110,11 +148,15 @@ export function useDemo(
     clear()
     clock.current = { time: performance.now(), beat: frames[i].beat, index: i, first: i, quarter }
     active.current = true
+    round(i, frames[i].beat)
     setPlaying(true)
     strike(i)
     timer.current = window.setInterval(() => run.current(), 12)
   }
   return {
+    light,
+    count,
+    press,
     playing,
     active,
     start,

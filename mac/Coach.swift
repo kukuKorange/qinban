@@ -48,7 +48,7 @@ struct CoachSettings: View {
       Text("DeepSeek Flash  ·  " + (configured ? "已保存密钥" : "未配置")).foregroundStyle(.secondary)
       SecureField(configured ? "输入新密钥以替换" : "DeepSeek API Key", text: $key)
         .textFieldStyle(.roundedBorder)
-      Text("密钥保存在这台 Mac 的钥匙串中。已配对网页可手动请求点评，费用由你的 DeepSeek 账户承担。只发送练习统计，不发送曲名、曲谱和录音。")
+      Text("密钥保存在这台 Mac 的钥匙串中。已配对网页可请求点评或开启录制结束后自动点评，费用由你的 DeepSeek 账户承担。只发送练习统计，不发送曲名、曲谱和录音。")
         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       HStack {
         Link("获取 API Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
@@ -100,7 +100,10 @@ struct PracticeMetrics: Codable {
 }
 struct PracticeSummary: Codable {
   let timed: Bool
-  let bpm, part, intervals: Int
+  let demo: Bool?
+  let bpm: Double
+  let minBpm, maxBpm: Double?
+  let part, intervals: Int
   let measuredBpm: Int?
   let overall: PracticeMetrics
   let bars: [PracticeMetrics]
@@ -138,7 +141,7 @@ final class CoachService: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
   private static let prompt = """
     你是教中文初学者的钢琴老师，只根据本次统计写简短的课后指导。用第二人称、短段落和纯文本，约220至350字。
     先说一个有数据依据的观察，再按优先级讲节奏、触键力度或连贯性中最值得练的两点，最后给一项可马上做的分手练习，写明小节、起始 BPM、重复次数和达标标准。证据不足时说明需要怎样补录。不要臆造音符、曲名、力度表情、听感、踏板、指法或手型。避免空泛表扬和绝对化结论。
-    overall 是总体，bar=0 表示全段。bars 是最多四个选出的小节，并非完整曲谱。part 为 0 双手、1 左手、2 右手，左右是谱面声部。matched 是匹配音，wrong 是额外错键。timed=true 是节拍器练习，early 抢拍、late 拖拍、onBeat 准拍、missed 漏音、meanAbsMs 为起音绝对偏差均值，设备和网络可能引入延迟。
+    overall 是总体，bar=0 表示全段。bars 是最多四个选出的小节，并非完整曲谱。part 为 0 双手、1 左手、2 右手，左右是谱面声部。matched 是匹配音，wrong 是额外错键。timed=true 是按时间练习，demo=true 表示学生随示范弹琴，统计仅来自学生按键，未跟奏的段落也可能出现漏音，请先询问是否只在听示范。bpm 为结束时实际速度，minBpm 和 maxBpm 表示本次实际速度范围，主动变速不算节奏不稳。early 抢拍、late 拖拍、onBeat 准拍、missed 漏音、meanAbsMs 为起音绝对偏差均值，设备和网络可能引入延迟。
     timed=false 是弹对才继续的跟弹，不能据此判断抢拍、拖拍或漏音，bpm 仅是设定值。measuredBpm 是根据相邻起音间隔和谱面拍距估算的中位速度，intervals 是样本数。pauses 表示按拍距折算后超过中位间隔 1.5 倍的次数，可能在找键。没有估计速度时不要评判跟弹时值。
     midi 为有效力度样本数。velocitySD 是至少四个力度样本的总体标准差，起伏也可能是有意的乐句设计。softest、loudest、meanVelocity、leftVelocity、rightVelocity 是 MIDI 力度 1 至 127，不代表分贝，零样本或固定值时不能评价力度控制。声部平均值不等同于旋律平衡。releases 是有目标时长的松键数，short 和 long 是低于 88% 或高于 112% 的次数，需考虑断奏和乐句。chords 为多键起音样本数，meanSpreadMs 为同组首末键落下间隔均值，可能包含琶音。缺失值代表无数据。
     """
@@ -149,7 +152,7 @@ final class CoachService: NSObject, URLSessionTaskDelegate, @unchecked Sendable 
         reply(CoachReply(id: id, configured: self.key() != nil))
         return
       }
-      guard (30...220).contains(summary.bpm), (0...2).contains(summary.part),
+      guard (3.75...330).contains(summary.bpm), (0...2).contains(summary.part),
         (1...4).contains(summary.bars.count), summary.overall.matched >= 0,
         summary.overall.matched > 0 || summary.overall.wrong > 0,
         let data = try? JSONEncoder().encode(summary)

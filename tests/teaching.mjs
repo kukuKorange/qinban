@@ -11,9 +11,11 @@ try {
   p.setDefaultTimeout(7000)
   await p.addInitScript(() => {
     window.frequencies = []
+    window.clickTimes = []
     const start = OscillatorNode.prototype.start
     OscillatorNode.prototype.start = function (...args) {
       window.frequencies.push(this.frequency.value)
+      if ([1480, 960].includes(this.frequency.value)) window.clickTimes.push(args[0])
       return start.apply(this, args)
     }
   })
@@ -124,6 +126,25 @@ try {
     'PASS: isolated left and right hands, keyboard, score, timed rests and Web Audio frequencies',
   )
   await tap('暂停')
+  await p.getByTitle('重练').tap()
+  await p.getByTitle('示范节拍器').tap()
+  await speed.selectOption('0.5')
+  await tap('示范')
+  await p.waitForFunction(() => window.clickTimes.length >= 2)
+  const [a, b] = await p.evaluate(() => window.clickTimes)
+  assert.ok(Math.abs(b - a - 60 / 42) < 0.13, 'half-speed demo click interval ' + (b - a))
+  await tap('暂停')
+  await p.getByTitle('重练').tap()
+  await tap('节奏')
+  await p.getByText('准备 · 1.43 秒').first().waitFor()
+  await speed.selectOption('1.5')
+  await p.getByText('准备 · 0.48 秒').first().waitFor()
+  await p.waitForFunction(() => document.querySelector('.cue')?.innerText.includes('节奏练习'))
+  await speed.selectOption('0.5')
+  await p.locator('.hold:has-text("1.43 秒")').first().waitFor()
+  await tap('跟弹')
+  await speed.selectOption('1')
+  console.log('PASS: half-speed demo clicks and live speed changes in count-in and rhythm')
   await p.getByTitle('重练').tap()
   await tap('节奏')
   await p.waitForSelector('.beatlights .lit')

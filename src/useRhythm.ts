@@ -1,5 +1,5 @@
 import type { PracticeLog } from './coach'
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, useLayoutEffect } from 'react'
 import { RhythmJudge, grid, totals, type Feedback, type Totals } from './rhythm'
 import { clockMs, play, silence, tick, unlock } from './link'
 import { type Song, type Hand } from './score'
@@ -23,7 +23,7 @@ const initial: View = {
   round: 1,
   finished: false,
 }
-export function useRhythm(log: PracticeLog) {
+export function useRhythm(log: PracticeLog, effectiveBpm: number) {
   const [view, set] = useState<View>(initial)
   const active = useRef(false),
     session = useRef(0),
@@ -32,7 +32,12 @@ export function useRhythm(log: PracticeLog) {
     zero = useRef(0)
   const first = useRef(0)
   const muted = useRef(false)
+  const changeRate = useRef<((quarter: number) => void) | null>(null)
+  useLayoutEffect(() => {
+    changeRate.current?.(60000 / effectiveBpm)
+  }, [effectiveBpm])
   function cancel() {
+    changeRate.current = null
     session.current++
     clearInterval(timer.current)
     if (active.current) silence()
@@ -93,7 +98,7 @@ export function useRhythm(log: PracticeLog) {
     await unlock()
     if (session.current !== id) return
     const make = () => {
-      log.begin(song, hand, bpm, true)
+      log.round()
       const judge = new RhythmJudge(song, hand, g.first, end, g.origin, g.quarter)
       judge.onMiss = (frame) => log.miss(frame)
       return judge
@@ -102,6 +107,15 @@ export function useRhythm(log: PracticeLog) {
       round = 1
     judge.current = j
     zero.current = clockMs() + g.lead + 105
+    changeRate.current = (quarter) => {
+      const at = clockMs()
+      const scale = quarter / g.quarter
+      zero.current = at - (at - zero.current) * scale
+      g.quarter = quarter
+      g.pulse *= scale
+      g.length *= scale
+      j.retime(quarter)
+    }
     let click = -g.pulses,
       lastBeat = -g.pulses - 1,
       cursor = g.first - 1
@@ -125,7 +139,7 @@ export function useRhythm(log: PracticeLog) {
         lastBeat = -1
         set((old) => ({ ...old, round, feedback: null, totals: totals() }))
       }
-      while (click < g.bars * g.pulses + (repeat ? 1 : 0) && click * g.pulse <= now + 110) {
+      while (click < g.bars * g.pulses + (repeat ? 1 : 0) && click * g.pulse <= now + 28) {
         if (!muted.current && click * g.pulse >= now - 40)
           tick(click % g.pulses === 0, click * g.pulse - now)
         click++

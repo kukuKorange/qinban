@@ -8,12 +8,34 @@ type Stroke = {
   velocity?: number
   left?: boolean
   offset?: number
+  downBeat?: number
+  heldBeats?: number
   held?: number
   length?: number
   chord?: number
   gap?: number
 }
-type Take = { song: Song; hand: Hand; bpm: number; timed: boolean; strokes: Stroke[] }
+export type Source = '跟弹' | '节奏' | '示范'
+type Key = {
+  note: number
+  at: number
+  velocity?: number
+  up?: number
+  mark?: Mark | '跟弹'
+  offset?: number
+}
+type Take = {
+  song: Song
+  hand: Hand
+  bpm: number
+  minBpm: number
+  maxBpm: number
+  source: Source
+  strokes: Stroke[]
+  keys: Key[]
+  start: number
+  duration: number
+}
 
 const avg = (a: number[]) => (a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) : null)
 const median = (a: number[]) => {
@@ -29,7 +51,7 @@ function stats(bar: number, events: Stroke[], quarter: number | null) {
   const offsets = played.flatMap((e) => (e.offset === undefined ? [] : [Math.abs(e.offset)]))
   const chords = played.flatMap((e) => (e.chord === undefined ? [] : [e.chord]))
   const lengths = played.flatMap((e) =>
-    e.held !== undefined && quarter && e.length ? [e.held / (quarter * e.length)] : [],
+    e.held !== undefined && quarter && e.length ? [(e.heldBeats ?? e.held / quarter) / e.length] : [],
   )
   const count = (k: Mark) => events.filter((e) => e.kind === k).length
   const mean = velocities.reduce((sum, n) => sum + n, 0) / Math.max(1, velocities.length)
@@ -69,7 +91,8 @@ function stats(bar: number, events: Stroke[], quarter: number | null) {
 export type Metrics = ReturnType<typeof stats>
 export type Report = ReturnType<typeof analyze>
 function analyze(take: Take) {
-  const { song, hand, bpm, timed, strokes } = take
+  const { song, hand, bpm, source, strokes, keys, duration, minBpm, maxBpm } = take
+  const timed = source !== '跟弹'
   const groups = new Map<number, Stroke[]>()
   const gaps: number[] = []
   for (const s of strokes) {
@@ -91,9 +114,16 @@ function analyze(take: Take) {
   const focus = bars.sort((a, b) => priority(b) - priority(a)).slice(0, 4)
   return {
     title: song.title,
+    source,
+    keys,
+    duration,
+    songLength: song.frames.length,
     hand,
     summary: {
       timed,
+      demo: source === '示范',
+      minBpm,
+      maxBpm,
       bpm,
       part: hand === 'both' ? 0 : hand === 'left' ? 1 : 2,
       measuredBpm: !timed && quarter ? Math.round(60000 / quarter) : null,
@@ -104,92 +134,179 @@ function analyze(take: Take) {
   }
 }
 
-// A page-local take. No score, pitch sequence, title or raw event leaves the page.
+// Raw keyboard data stays on this device. Only Report.summary can go to the coach.
+const storageKey = 'qinban.lastRecording.v1'
 export class PracticeLog {
   private take?: Take
-  private pending = true
+  private down = new Map<number, Key>()
   private held = new Map<number, Stroke>()
   private first?: Stroke
   private grouped = new Set<number>()
   private starts = new Map<number, Stroke>()
   private version = 0
-  private cached?: { version: number; text: string }
-  get advice() {
-    return this.cached?.version === this.version ? this.cached.text : undefined
+  private latest: Report | null = null
+  private floor = -Infinity
+  advice?: string
+  saved = false
+  constructor() {
+    try {
+      if (typeof window === 'undefined') return
+      const stored = JSON.parse(localStorage.getItem(storageKey) || 'null')
+      if (stored?.report?.summary?.overall && Array.isArray(stored.report.keys)) {
+        this.latest = stored.report
+        this.advice = stored.advice
+        this.saved = true
+      }
+    } catch {
+      /* Private browsing may restrict storage. */
+    }
   }
   get revision() {
     return this.version
   }
-  remember(version: number, text: string) {
-    if (version === this.version) this.cached = { version, text }
+  get active() {
+    return !!this.take
   }
-  split() {
-    this.pending = true
+  get started() {
+    return this.take?.start ?? 0
+  }
+  get count() {
+    return this.take?.keys.length ?? 0
+  }
+  get source() {
+    return this.take?.source
+  }
+  private save() {
+    this.saved = false
+    try {
+      if (typeof window === 'undefined') return
+      if (this.latest)
+        localStorage.setItem(storageKey, JSON.stringify({ report: this.latest, advice: this.advice }))
+      else localStorage.removeItem(storageKey)
+      this.saved = true
+    } catch {
+      /* Still available in this tab. */
+    }
+  }
+  remember(version: number, text: string) {
+    if (version !== this.version || !this.latest) return
+    this.advice = text
+    this.save()
+  }
+  round() {
+    this.floor = -Infinity
     this.held.clear()
     this.first = undefined
     this.grouped.clear()
     this.starts.clear()
   }
-  begin(song: Song, hand: Hand, bpm: number, timed: boolean) {
-    this.split()
-    this.pending = false
-    this.take = { song, hand, bpm, timed, strokes: [] }
+  begin(
+    song: Song,
+    hand: Hand,
+    bpm: number,
+    source: Source,
+    fromBeat = -Infinity,
+    at = performance.now(),
+  ) {
+    this.round()
+    this.down.clear()
+    this.floor = fromBeat
+    this.take = {
+      song,
+      hand,
+      bpm,
+      source,
+      minBpm: bpm,
+      maxBpm: bpm,
+      strokes: [],
+      keys: [],
+      start: at,
+      duration: 0,
+    }
     this.version++
   }
-  reset() {
-    this.split()
+  rate(bpm: number) {
+    const t = this.take
+    if (!t) return
+    if (!t.keys.length && !t.strokes.length) t.minBpm = t.maxBpm = bpm
+    t.bpm = bpm
+    t.minBpm = Math.min(t.minBpm, bpm)
+    t.maxBpm = Math.max(t.maxBpm, bpm)
+  }
+  finish(at = performance.now()) {
+    const t = this.take
+    if (!t) return this.latest
     this.take = undefined
-    this.cached = undefined
+    this.down.clear()
+    this.round()
+    if (!t.keys.length) return null
+    t.duration = Math.max(0, Math.round(at - t.start))
+    this.latest = analyze(t)
+    this.advice = undefined
+    this.save()
+    return this.latest
+  }
+  reset() {
+    this.round()
+    this.down.clear()
+    this.take = undefined
+    this.latest = null
+    this.advice = undefined
     this.version++
+    this.save()
   }
   completeGroup() {
     this.grouped.clear()
   }
   miss(frame: number) {
-    if (this.take?.timed && !this.pending) this.add({ frame, at: 0, kind: '漏音' })
+    const t = this.take
+    if (t && t.source !== '跟弹' && t.song.frames[frame].beat >= this.floor)
+      t.strokes.push({ frame, at: 0, kind: '漏音' })
   }
-  private add(stroke: Stroke) {
-    const take = this.take!
-    if (take.strokes.length >= 30000) take.strokes.splice(0, 5000)
-    take.strokes.push(stroke)
-    this.version++
+  key(n: number, v: number, touch: boolean, at: number) {
+    const t = this.take
+    if (!t) return
+    const k: Key = {
+      note: n,
+      velocity: touch ? undefined : v,
+      at: Math.max(0, Math.round(at - t.start)),
+    }
+    this.down.set(n, k)
+    t.keys.push(k)
   }
-  release(n: number, at: number) {
+  release(n: number, at: number, beat?: number) {
+    const key = this.down.get(n)
+    if (key && this.take) key.up = Math.max(key.at, Math.round(at - this.take.start))
+    this.down.delete(n)
     const hit = this.held.get(n)
     if (hit) {
       hit.held = Math.max(0, at - hit.at)
+      if (beat !== undefined && hit.downBeat !== undefined)
+        hit.heldBeats = Math.max(0, beat - hit.downBeat)
       this.held.delete(n)
-      this.version++
     }
   }
   press(
-    song: Song,
-    hand: Hand,
-    bpm: number,
     frame: number,
     n: number,
-    velocity: number,
-    touch: boolean,
     at: number,
     result: Feedback | '跟弹' | '错音',
     length?: number,
+    beat?: number,
   ) {
-    const timed = typeof result !== 'string'
-    if (
-      this.pending ||
-      !this.take ||
-      this.take.song !== song ||
-      this.take.hand !== hand ||
-      this.take.bpm !== bpm ||
-      this.take.timed !== timed
-    )
-      this.begin(song, hand, bpm, timed)
+    const take = this.take
+    const key = this.down.get(n)
+    if (!take || !key) return
+    const { song, hand } = take
+    const timed = take.source !== '跟弹'
     const kind = typeof result === 'string' ? result : result.mark
-    const s: Stroke = { frame, at, kind }
-    this.add(s)
+    key.mark = kind
+    if (typeof result !== 'string' && kind !== '错音') key.offset = result.ms
+    const s: Stroke = { frame, at, kind, downBeat: beat }
+    take.strokes.push(s)
     if (kind === '错音') return
     const f = song.frames[frame]
-    s.velocity = touch ? undefined : velocity
+    s.velocity = key.velocity
     s.left = hand !== 'right' && f.left.includes(n)
     s.length = length ?? f.lengths?.[n] ?? f.duration
     if (typeof result !== 'string') s.offset = result.ms
@@ -214,6 +331,6 @@ export class PracticeLog {
     }
   }
   report() {
-    return this.take?.strokes.length ? analyze(this.take) : null
+    return this.latest
   }
 }
