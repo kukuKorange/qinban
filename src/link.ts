@@ -1,16 +1,41 @@
+const pairingKey = 'qinban.pairing.v1'
+
+function remembered() {
+  try {
+    return localStorage.getItem(pairingKey) || ''
+  } catch {
+    return ''
+  }
+}
+function stripCode() {
+  if (location.hash) history.replaceState(history.state, '', location.pathname + location.search)
+}
+
+export function forgetPairing() {
+  try {
+    localStorage.removeItem(pairingKey)
+  } catch {
+    /* storage disabled */
+  }
+  stripCode()
+  location.reload()
+}
+
 export function subscribe(
   onState: (s: string) => void,
   event: (n: number, velocity: number) => void,
   clear: () => void,
   onRoundTrip: (ms: number | null) => void,
+  onPair: (value: { token: string; saved: boolean } | null) => void,
 ) {
-  const token = location.hash.slice(1)
+  let token = location.hash.slice(1) || remembered()
   if (!token) {
     onState('未配对')
     return () => {}
   }
   let ws: WebSocket | undefined,
     retry = 0,
+    attempts = 0,
     closed = false,
     last = 0
   let sent: number | null = null
@@ -19,13 +44,26 @@ export function subscribe(
     sent = performance.now()
     ws.send('ping')
   }
+  function disconnect() {
+    const previous = ws
+    ws = undefined
+    previous?.close()
+    clear()
+    sent = null
+    onRoundTrip(null)
+  }
   function connect() {
-    if (closed) return
+    if (closed || ws || !token) return
+    clearTimeout(retry)
     const s = new WebSocket('ws://' + location.hostname + ':8788')
     ws = s
     last = Date.now()
-    s.onopen = () => s.send(token)
+    let authenticated = false
+    s.onopen = () => {
+      if (ws === s) s.send(token)
+    }
     s.onmessage = (e) => {
+      if (closed || ws !== s) return
       last = Date.now()
       const [type, n, v] = JSON.parse(e.data)
       if (type === 1 && sent !== null) {
@@ -33,6 +71,20 @@ export function subscribe(
         sent = null
       }
       if (type === 0) {
+        if (!authenticated) {
+          // Do not replace a working pairing with an unverified fragment.
+          authenticated = true
+          attempts = 0
+          let saved = false
+          try {
+            localStorage.setItem(pairingKey, token)
+            saved = remembered() === token
+            if (saved) stripCode()
+          } catch {
+            /* Keep the link usable when browser storage is disabled. */
+          }
+          onPair({ token, saved })
+        }
         ping()
         clear()
         onState(n ? 'GENERAL Piano' : 'Mac 已连接 · 等待琴')
@@ -40,24 +92,64 @@ export function subscribe(
       if (type === 8 || type === 9) event(n, type === 8 ? 0 : v)
       if (type === 11 && (n === 120 || n === 123)) clear()
     }
-    s.onclose = () => {
+    s.onclose = (e) => {
       if (closed || ws !== s) return
-      clear()
-      sent = null
-      onRoundTrip(null)
-      onState('已断开 · 请检查配对')
-      retry = window.setTimeout(connect, 2200)
+      disconnect()
+      if (e.code === 1008) {
+        const saved = remembered()
+        if (saved && saved !== token) {
+          token = saved
+          connect()
+          return
+        }
+        if (saved === token) {
+          try {
+            localStorage.removeItem(pairingKey)
+          } catch {
+            /* unavailable */
+          }
+        }
+        token = ''
+        stripCode()
+        onPair(null)
+        onState('配对已失效')
+        return
+      }
+      onState('正在重连 Mac')
+      retry = window.setTimeout(connect, Math.min(5000, 400 * 2 ** Math.min(attempts++, 4)))
     }
   }
-  connect()
-  const timer = setInterval(() => {
-    if (Date.now() - last > 15000) ws?.close()
+  function resume() {
+    if (closed || !token || document.hidden) return
+    // iPad can suspend timers and leave a dead socket reporting OPEN.
+    if (ws && Date.now() - last > 12000) disconnect()
+    if (!ws) connect()
     else ping()
+  }
+  function storage(e: StorageEvent) {
+    if (e.key === pairingKey && e.oldValue === token && e.newValue !== token) location.reload()
+  }
+  connect()
+  const timer = window.setInterval(() => {
+    if (!ws) return
+    if (Date.now() - last > 15000) {
+      disconnect()
+      onState('正在重连 Mac')
+      connect()
+    } else ping()
   }, 5000)
+  window.addEventListener('online', resume)
+  window.addEventListener('pageshow', resume)
+  window.addEventListener('storage', storage)
+  document.addEventListener('visibilitychange', resume)
   return () => {
     closed = true
     clearTimeout(retry)
     clearInterval(timer)
+    window.removeEventListener('online', resume)
+    window.removeEventListener('pageshow', resume)
+    window.removeEventListener('storage', storage)
+    document.removeEventListener('visibilitychange', resume)
     ws?.close()
   }
 }

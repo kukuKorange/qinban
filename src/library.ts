@@ -1,7 +1,9 @@
 import type { Song } from './score'
 
-export async function practiceLibrary(signal: AbortSignal): Promise<{ songs: Song[]; failed: number }> {
-  const token = location.hash.slice(1)
+export async function practiceLibrary(
+  token: string,
+  signal: AbortSignal,
+): Promise<{ songs: Song[]; failed: number }> {
   if (!token) return { songs: [], failed: 0 }
   async function get(path: string) {
     const response = await fetch(path, {

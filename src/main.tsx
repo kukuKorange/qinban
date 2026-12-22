@@ -24,7 +24,7 @@ import {
   TabletSmartphone,
 } from 'lucide-react'
 import { black, books, degree, Gate, name, nextTarget, required, type Hand, type Song } from './score'
-import { subscribe, unlock, play, silence } from './link'
+import { subscribe, unlock, play, silence, forgetPairing } from './link'
 import { Keyboard, type KeyFeedback } from './Keyboard'
 import { Hands } from './Hands'
 import { planHand, pose, type Pose } from './fingering'
@@ -44,23 +44,28 @@ const choices = [
 ] as const
 const titles = { library: '我的曲库', settings: '练习设置', link: '连接电子琴' }
 function App() {
+  const [pairing, setPairing] = useState<{ token: string; saved: boolean } | null>(null)
   const [local, setLocal] = useState<Song[]>([])
   const [libraryStatus, setLibraryStatus] = useState('')
   useEffect(() => {
-    if (!location.hash) return
+    if (!pairing) {
+      setLocal([])
+      setLibraryStatus('')
+      return
+    }
     const controller = new AbortController()
     setLibraryStatus('正在从 Mac 加载曲库…')
-    practiceLibrary(controller.signal)
+    practiceLibrary(pairing.token, controller.signal)
       .then(({ songs, failed }) => {
         if (controller.signal.aborted) return
         setLocal(songs)
         setLibraryStatus(failed ? '有 ' + failed + ' 首曲子无法读取，请检查文件。' : '')
       })
       .catch(() => {
-        if (!controller.signal.aborted) setLibraryStatus('未能读取 Mac 曲库，请重新扫码配对。')
+        if (!controller.signal.aborted) setLibraryStatus('未能读取 Mac 曲库，请检查网络后刷新网页。')
       })
     return () => controller.abort()
-  }, [])
+  }, [pairing])
   const rhythm = useRhythm()
   const timed = rhythm.view.active
   const [numbers, setNumbers] = useState(true)
@@ -200,6 +205,7 @@ function App() {
         pauseRef.current()
       },
       setRoundTrip,
+      setPairing,
     )
     const hide = () => {
       if (document.hidden) {
@@ -207,10 +213,15 @@ function App() {
         release()
       }
     }
+    const newLink = () => {
+      if (location.hash) location.reload()
+    }
+    window.addEventListener('hashchange', newLink)
     document.addEventListener('visibilitychange', hide)
     return () => {
       cancel()
       stop()
+      window.removeEventListener('hashchange', newLink)
       document.removeEventListener('visibilitychange', hide)
     }
   }, [])
@@ -888,13 +899,40 @@ function App() {
                     与 Mac 通信往返约 {roundTrip} ms，包含网络和两端处理时间，不含琴键扫描和屏幕显示。
                   </p>
                 )}
-                <p>1. 用 USB 数据线把电子琴接到 Mac 并开机。</p>
-                <p>2. 打开 Mac 版琴伴，点击「连接 iPad」。</p>
-                <p>3. iPad 连入相同 Wi-Fi，用相机扫码。Mac 重启应用后请重新扫码。只在可信网络上使用。</p>
-                <p>
-                  Mac 本机可点「网页版」打开。浏览器只接收已配对的琴键消息，无需 MIDI
-                  权限。首次使用伴奏请先点一下屏幕开启声音。
-                </p>
+                {pairing ? (
+                  <>
+                    <p>
+                      {pairing.saved
+                        ? '已记住这台 Mac。收藏当前网页，下次直接打开或刷新就能连接。'
+                        : '浏览器没有保存配对，请保留原始配对链接。'}
+                    </p>
+                    <p>
+                      保持 Mac 唤醒、琴伴运行，两台设备连入同一局域网。切回网页或网络恢复时会自动重连。
+                    </p>
+                    <button
+                      className="item"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            '忘记本浏览器的配对并刷新？下次需要重新配对，临时导入的曲谱会清除。',
+                          )
+                        )
+                          forgetPairing()
+                      }}
+                    >
+                      忘记此配对
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p>把电子琴用 USB 连接 Mac 并开机。打开琴伴，点「连接 iPad」。</p>
+                    <p>
+                      首次连接时，用 iPad 扫码，或在 Safari 打开 Mac
+                      复制的配对链接。连接成功后收藏网页，以后可以直接打开。
+                    </p>
+                    <p>Mac 本机点「网页版」即可。请只在可信局域网使用。</p>
+                  </>
+                )}
               </>
             )}
           </aside>

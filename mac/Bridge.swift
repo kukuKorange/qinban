@@ -1,16 +1,64 @@
 import CoreImage.CIFilterBuiltins
 import Network
 import SwiftUI
+import SystemConfiguration
 
 // Listener setup and published UI state belong to the main thread.
 // Connections, pairing, and ordered note delivery share a separate serial queue.
 final class Bridge: ObservableObject {
-  static let shared = Bridge()
+  static let shared = Bridge(pairingURL: FileManager.default.urls(
+    for: .applicationSupportDirectory, in: .userDomainMask
+  ).first?.appendingPathComponent("local.qinban.studio/pairing"))
   @Published var ready = false
   @Published var clients = 0
   @Published var error = ""
   @Published var address = ""
-  private let secret = UUID().uuidString
+  @Published private(set) var pairingWarning = ""
+  @Published private(set) var host = ""
+  @Published var useIP = false
+  private let pairingURL: URL?
+  private var secret: String
+
+  // Only the installed app passes its own storage URL. Test bridges use
+  // either a temporary directory or an in-memory pairing.
+  init(pairingURL: URL? = nil) {
+    self.pairingURL = pairingURL
+    if let url = pairingURL, let data = try? Data(contentsOf: url),
+      let value = UUID(uuidString: String(decoding: data, as: UTF8.self)) {
+      secret = value.uuidString
+    } else {
+      secret = UUID().uuidString
+      do { try save(secret) }
+      catch { pairingWarning = "配对未能保存，下次启动需重新配对。" }
+    }
+  }
+
+  private func save(_ value: String) throws {
+    guard let url = pairingURL else { return }
+    let fm = FileManager.default
+    try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    try Data(value.utf8).write(to: url, options: .atomic)
+    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+  }
+
+  func resetPairing() {
+    let next = UUID().uuidString
+    do { try save(next) }
+    catch {
+      pairingWarning = "无法保存新配对码，请检查 Mac 的存储权限。"
+      return
+    }
+    io.sync {
+      secret = next
+      for id in subscribers {
+        if let c = connections.removeValue(forKey: id) { reject(c) }
+      }
+      subscribers.removeAll()
+    }
+    pairingWarning = ""
+    clients = 0
+  }
   private var servers: [NWListener] = []
   private var active = Set<Int>()
   private let io = DispatchQueue(label: "local.qinban.transport", qos: .userInteractive)
@@ -41,10 +89,12 @@ final class Bridge: ObservableObject {
       catalog.append(["name": file.lastPathComponent, "path": path])
     }
   }
-  var local: String { "http://127.0.0.1:8787/#" + secret }
-  var link: String { "http://" + address + ":8787/#" + secret }
+  var local: String { "http://127.0.0.1:8787/#" + io.sync { secret } }
+  var webAddress: String { "http://" + (useIP || host.isEmpty ? address : host) + ":8787/" }
+  var link: String { webAddress + "#" + io.sync { secret } }
 
   func refreshAddress() {
+    host = (SCDynamicStoreCopyLocalHostName(nil) as String?).map { $0 + ".local" } ?? ""
     var list: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&list) == 0 else { return }
     defer { freeifaddrs(list) }
@@ -180,8 +230,16 @@ final class Bridge: ObservableObject {
       }
     }
   }
+  private func reject(_ c: NWConnection) {
+    let meta = NWProtocolWebSocket.Metadata(opcode: .close)
+    meta.closeCode = .protocolCode(.policyViolation)
+    let ctx = NWConnection.ContentContext(identifier: "rejected", metadata: [meta])
+    c.send(content: Data(), contentContext: ctx, isComplete: true,
+      completion: .contentProcessed { _ in c.cancel() })
+  }
   private func readMessage(_ id: UUID, _ c: NWConnection) {
     c.receiveMessage { data, ctx, _, err in
+      guard self.connections[id] === c else { return }
       let meta =
         ctx?.protocolMetadata(definition: NWProtocolWebSocket.definition)
         as? NWProtocolWebSocket.Metadata
@@ -191,7 +249,7 @@ final class Bridge: ObservableObject {
       }
       if !self.subscribers.contains(id) {
         guard data == Data(self.secret.utf8) else {
-          c.cancel()
+          self.reject(c)
           return
         }
         self.subscribers.insert(id)
@@ -224,6 +282,7 @@ final class Bridge: ObservableObject {
 
 struct ConnectPanel: View {
   @ObservedObject var bridge = Bridge.shared
+  @State private var confirmingReset = false
   var code: NSImage? {
     let filter = CIFilter.qrCodeGenerator()
     filter.message = Data(bridge.link.utf8)
@@ -237,12 +296,24 @@ struct ConnectPanel: View {
       Text("在 iPad 上练习").font(.title2.bold())
       if bridge.ready && !bridge.address.isEmpty, let image = code {
         Image(nsImage: image).interpolation(.none).padding(16).background(.white).cornerRadius(12)
-        Text("同一 Wi-Fi 下，用 iPad 相机扫码打开。\n保持 Mac 唤醒并运行琴伴。").multilineTextAlignment(.center)
+        Text("首次扫码后收藏网页，以后直接打开。\n保持 Mac 唤醒并连接同一 Wi-Fi。").multilineTextAlignment(.center)
+        Text(bridge.webAddress).font(.caption.monospaced()).textSelection(.enabled)
+        if !bridge.host.isEmpty {
+          Toggle("本地名称打不开时改用 IP 地址", isOn: $bridge.useIP).font(.caption)
+        }
         Button("复制配对链接") {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(bridge.link, forType: .string)
         }
-        Text("已连接 \(bridge.clients) 个网页  ·  重启后需重新扫码").foregroundStyle(.secondary)
+        Text("已连接 \(bridge.clients) 个网页  ·  支持自动重连").foregroundStyle(.secondary)
+        if !bridge.pairingWarning.isEmpty { Text(bridge.pairingWarning).foregroundStyle(.orange) }
+        Button("重置所有配对", role: .destructive) { confirmingReset = true }
+          .alert("重置所有配对？", isPresented: $confirmingReset) {
+            Button("取消", role: .cancel) {}
+            Button("重置", role: .destructive) { bridge.resetPairing() }
+          } message: {
+            Text("所有网页都会断开，旧链接失效。之后需要用新二维码或配对链接重新连接。")
+          }
       } else {
         Text(bridge.error.isEmpty ? "请检查 Mac 的网络连接" : bridge.error)
         Button("刷新地址") { bridge.refreshAddress() }

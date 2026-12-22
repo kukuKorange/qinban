@@ -3,7 +3,8 @@ import Foundation
 // Integration fixture only. It is never linked into the Mac app.
 @main struct BridgeFixture {
   static func main() {
-    let server = Bridge.shared
+    let storage = ProcessInfo.processInfo.environment["TEST_PAIRING_FILE"].map { URL(fileURLWithPath: $0) }
+    let server = Bridge(pairingURL: storage)
     server.start(
       root: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(
         ProcessInfo.processInfo.environment["TEST_WEB_ROOT"] ?? "dist"))
@@ -13,6 +14,14 @@ import Foundation
         fflush(stdout)
       }
       while let line = readLine() {
+        if line == "reset" {
+          DispatchQueue.main.async {
+            server.resetPairing()
+            print(server.local)
+            fflush(stdout)
+          }
+          continue
+        }
         if line == "busy" {
           DispatchQueue.main.async {
             print("busy")
