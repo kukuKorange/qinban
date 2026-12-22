@@ -2,7 +2,8 @@ import CoreImage.CIFilterBuiltins
 import Network
 import SwiftUI
 
-// All state changes, including Core MIDI deliveries, are serialized on the main queue.
+// Listener setup and published UI state belong to the main thread.
+// Connections, pairing, and ordered note delivery share a separate serial queue.
 final class Bridge: ObservableObject {
   static let shared = Bridge()
   @Published var ready = false
@@ -12,6 +13,7 @@ final class Bridge: ObservableObject {
   private let secret = UUID().uuidString
   private var servers: [NWListener] = []
   private var active = Set<Int>()
+  private let io = DispatchQueue(label: "local.qinban.transport", qos: .userInteractive)
   private var connections: [UUID: NWConnection] = [:]
   private var subscribers = Set<UUID>()
   private var online = false
@@ -78,6 +80,7 @@ final class Bridge: ObservableObject {
       let tcp = NWProtocolTCP.Options()
       tcp.noDelay = true
       let params = NWParameters(tls: nil, tcp: tcp)
+      params.serviceClass = .responsiveData
       let ws = NWProtocolWebSocket.Options()
       ws.autoReplyPing = true
       ws.maximumMessageSize = 512
@@ -94,7 +97,9 @@ final class Bridge: ObservableObject {
           }
           self.ready = self.active.count == 2
         }
-        server.newConnectionHandler = { self.accept($0, websocket: index == 1) }
+        server.newConnectionHandler = { connection in
+          self.io.async { self.accept(connection, websocket: index == 1) }
+        }
         server.start(queue: .main)
       }
     } catch { self.error = error.localizedDescription }
@@ -109,17 +114,21 @@ final class Bridge: ObservableObject {
     c.stateUpdateHandler = { [weak self] state in
       switch state {
       case .cancelled, .failed:
-        self?.connections[id] = nil
-        self?.subscribers.remove(id)
-        self?.clients = self?.subscribers.count ?? 0
+        guard let self else { return }
+        self.connections[id] = nil
+        if self.subscribers.remove(id) != nil { self.updateClients() }
       default: break
       }
     }
-    c.start(queue: .main)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak c] in
+    c.start(queue: io)
+    io.asyncAfter(deadline: .now() + 8) { [weak c] in
       if !self.subscribers.contains(id) { c?.cancel() }
     }
     if websocket { readMessage(id, c) } else { readHTTP(c, Data()) }
+  }
+  private func updateClients() {
+    let count = subscribers.count
+    DispatchQueue.main.async { self.clients = count }
   }
   private func readHTTP(_ c: NWConnection, _ prefix: Data) {
     c.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, end, error in
@@ -147,25 +156,28 @@ final class Bridge: ObservableObject {
       }
       let file =
         self.files[path == "/" ? "/index.html" : path] ?? (paired ? self.library[path] : nil)
-      let body: Data?
-      if paired && path == "/practice" {
-        body = try? JSONEncoder().encode(self.catalog)
-      } else {
-        body = file.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+      // Loading a score or the web bundle must not hold up MIDI sends.
+      DispatchQueue.global(qos: .userInitiated).async {
+        let body: Data?
+        if paired && path == "/practice" {
+          body = try? JSONEncoder().encode(self.catalog)
+        } else {
+          body = file.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        }
+        let mime =
+          path == "/practice"
+          ? "application/json"
+          : [
+            "html": "text/html; charset=utf-8", "css": "text/css", "js": "application/javascript",
+            "svg": "image/svg+xml",
+          ][file?.pathExtension ?? ""] ?? "application/octet-stream"
+        let status = body == nil ? "404 Not Found" : "200 OK"
+        let header =
+          "HTTP/1.1 \(status)\r\nContent-Type: \(mime)\r\nContent-Length: \(body?.count ?? 0)\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n"
+        c.send(
+          content: Data(header.utf8) + (body ?? Data()),
+          completion: .contentProcessed { _ in c.cancel() })
       }
-      let mime =
-        path == "/practice"
-        ? "application/json"
-        : [
-          "html": "text/html; charset=utf-8", "css": "text/css", "js": "application/javascript",
-          "svg": "image/svg+xml",
-        ][file?.pathExtension ?? ""] ?? "application/octet-stream"
-      let status = body == nil ? "404 Not Found" : "200 OK"
-      let header =
-        "HTTP/1.1 \(status)\r\nContent-Type: \(mime)\r\nContent-Length: \(body?.count ?? 0)\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n"
-      c.send(
-        content: Data(header.utf8) + (body ?? Data()),
-        completion: .contentProcessed { _ in c.cancel() })
     }
   }
   private func readMessage(_ id: UUID, _ c: NWConnection) {
@@ -183,24 +195,30 @@ final class Bridge: ObservableObject {
           return
         }
         self.subscribers.insert(id)
-        self.clients = self.subscribers.count
-        self.send(c, [0, self.online ? 1 : 0, 0])
+        self.updateClients()
+        self.send(c, Data((self.online ? "[0,1,0]" : "[0,0,0]").utf8))
       } else if data == Data("ping".utf8) {
-        self.send(c, [1, 0, 0])
+        self.send(c, Data("[1,0,0]".utf8))
       }
       self.readMessage(id, c)
     }
   }
-  private func send(_ c: NWConnection, _ values: [Int]) {
+  private func send(_ c: NWConnection, _ payload: Data) {
     let meta = NWProtocolWebSocket.Metadata(opcode: .text)
     let ctx = NWConnection.ContentContext(identifier: "midi", metadata: [meta])
     c.send(
-      content: try? JSONEncoder().encode(values), contentContext: ctx, isComplete: true,
+      content: payload, contentContext: ctx, isComplete: true,
       completion: .contentProcessed { err in if err != nil { c.cancel() } })
   }
   func notify(_ t: Int, _ n: Int, _ v: Int) {
-    if t == 0 { online = n == 1 }
-    for id in subscribers { if let c = connections[id] { send(c, [t, n, v]) } }
+    io.async {
+      if t == 0 { self.online = n == 1 }
+      guard !self.subscribers.isEmpty else { return }
+      let payload = Data("[\(t),\(n),\(v)]".utf8)
+      for id in self.subscribers {
+        if let c = self.connections[id] { self.send(c, payload) }
+      }
+    }
   }
 }
 

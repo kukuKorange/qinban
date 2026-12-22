@@ -13,9 +13,17 @@ import Foundation
         fflush(stdout)
       }
       while let line = readLine() {
+        if line == "busy" {
+          DispatchQueue.main.async {
+            print("busy")
+            fflush(stdout)
+            Thread.sleep(forTimeInterval: 0.5)
+          }
+          continue
+        }
         let fields = line.split(separator: " ").compactMap { Int($0) }
         if fields.count == 3 {
-          DispatchQueue.main.async { server.notify(fields[0], fields[1], fields[2]) }
+          server.notify(fields[0], fields[1], fields[2])
         }
       }
       exit(0)

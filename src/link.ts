@@ -2,6 +2,7 @@ export function subscribe(
   onState: (s: string) => void,
   event: (n: number, velocity: number) => void,
   clear: () => void,
+  onRoundTrip: (ms: number | null) => void,
 ) {
   const token = location.hash.slice(1)
   if (!token) {
@@ -12,6 +13,12 @@ export function subscribe(
     retry = 0,
     closed = false,
     last = 0
+  let sent: number | null = null
+  function ping() {
+    if (ws?.readyState !== 1 || sent !== null) return
+    sent = performance.now()
+    ws.send('ping')
+  }
   function connect() {
     if (closed) return
     const s = new WebSocket('ws://' + location.hostname + ':8788')
@@ -21,7 +28,12 @@ export function subscribe(
     s.onmessage = (e) => {
       last = Date.now()
       const [type, n, v] = JSON.parse(e.data)
+      if (type === 1 && sent !== null) {
+        onRoundTrip(Math.round(performance.now() - sent))
+        sent = null
+      }
       if (type === 0) {
+        ping()
         clear()
         onState(n ? 'GENERAL Piano' : 'Mac 已连接 · 等待琴')
       }
@@ -31,6 +43,8 @@ export function subscribe(
     s.onclose = () => {
       if (closed || ws !== s) return
       clear()
+      sent = null
+      onRoundTrip(null)
       onState('已断开 · 请检查配对')
       retry = window.setTimeout(connect, 2200)
     }
@@ -38,7 +52,7 @@ export function subscribe(
   connect()
   const timer = setInterval(() => {
     if (Date.now() - last > 15000) ws?.close()
-    else if (ws?.readyState === 1) ws.send('ping')
+    else ping()
   }, 5000)
   return () => {
     closed = true

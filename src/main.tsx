@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { black, books, degree, Gate, name, nextTarget, required, type Hand, type Song } from './score'
 import { subscribe, unlock, play, silence } from './link'
+import { Keyboard, type KeyFeedback } from './Keyboard'
 import { Hands } from './Hands'
 import { planHand, pose, type Pose } from './fingering'
 import { useRhythm } from './useRhythm'
@@ -79,6 +80,8 @@ function App() {
   // validation advances immediately, independently of this rendering delay.
   const [contact, setContact] = useState<{ frame: number; notes: number[] } | null>(null)
   const contactTimer = useRef(0)
+  const keyFeedback = useRef<KeyFeedback>(null)
+  const [roundTrip, setRoundTrip] = useState<number | null>(null)
   const [held, setHeld] = useState<number[]>([]),
     [keyboard, setKeyboard] = useState(0)
   const [section, setSection] = useState<[number, number] | null>(null)
@@ -125,6 +128,7 @@ function App() {
   rhythm.muted.current = !sound
   const online = connection === 'GENERAL Piano'
   function release() {
+    for (const n of gate.held) keyFeedback.current?.paint(n, false)
     gate.clear()
     setHeld([])
     setVelocity(0)
@@ -144,6 +148,7 @@ function App() {
     setIndex(n)
   }
   function input(n: number, v: number, touch = false) {
+    keyFeedback.current?.paint(n, v > 0)
     const i = current.current,
       f = frames[i]
     const need = f && !panel && !document.hidden && !demoRef.current ? required(f, mode) : []
@@ -163,7 +168,7 @@ function App() {
     if (!ok) return
     clearTimeout(contactTimer.current)
     setContact({ frame: i, notes: need })
-    contactTimer.current = window.setTimeout(() => setContact(null), 135)
+    contactTimer.current = window.setTimeout(() => setContact(null), 55)
     // Commit the next target synchronously. Even a second MIDI event in
     // the very same batch must be checked against that target.
     const limit = repeat ? end : last
@@ -194,6 +199,7 @@ function App() {
         release()
         pauseRef.current()
       },
+      setRoundTrip,
     )
     const hide = () => {
       if (document.hidden) {
@@ -352,12 +358,16 @@ function App() {
       }
     return list(black(low) ? low - 1 : low, black(high) ? high + 1 : high)
   }, [frames, keyboard])
-  const whites = notes.filter((n) => !black(n))
-  const axis = (n: number) => whites.filter((k) => k < n).length + (black(n) ? 0 : 0.5)
+  const { whites, axis } = useMemo(() => {
+    const whites = notes.filter((n) => !black(n))
+    const centers = new Map<number, number>()
+    let i = 0
+    for (const n of notes) centers.set(n, black(n) ? i : i++ + 0.5)
+    return { whites, axis: (n: number) => centers.get(n)! }
+  }, [notes])
   // Only the demo drives the teacher's fingers. Keep the player's MIDI and
   // touch input on a separate layer, including when both play the same key.
   const pressed = new Set(demo ? playback.keys : held)
-  const played = new Set(demo ? held : [])
   const below = demo ? held.filter((n) => n < notes[0]) : []
   const above = demo ? held.filter((n) => n > notes[notes.length - 1]) : []
   const contactFrame = contact && !demo ? frames[contact.frame] : null
@@ -708,40 +718,17 @@ function App() {
             className="instrument"
             data-keys={notes.length >= 76 ? 88 : notes.length >= 55 ? 61 : notes.length}
           >
-            <div className="keyboard">
-              {notes.map((n) => {
-                const dark = black(n),
-                  active = pressed.has(n),
-                  focus = target.includes(n)
-                return (
-                  <button
-                    key={n}
-                    aria-label={name(n)}
-                    aria-pressed={demo ? played.has(n) : active}
-                    className={
-                      'key ' +
-                      (dark ? 'black ' : '') +
-                      (focus ? (mode !== 'right' && now.left.includes(n) ? 'l ' : 'r ') : '') +
-                      (active ? 'active ' : '') +
-                      (played.has(n) ? 'played ' : '') +
-                      (bad === n ? 'bad' : '')
-                    }
-                    style={{
-                      width: ((dark ? 0.6 : 1) / whites.length) * 100 + '%',
-                      left: ((axis(n) - (dark ? 0.3 : 0.5)) / whites.length) * 100 + '%',
-                    }}
-                    onPointerDown={(e) => {
-                      e.preventDefault()
-                      e.currentTarget.setPointerCapture(e.pointerId)
-                      fire.current(n, 88, true)
-                    }}
-                    onLostPointerCapture={() => fire.current(n, 0, true)}
-                  >
-                    {!dark && (n % 12 === 0 || focus || played.has(n)) && <span>{name(n)}</span>}
-                  </button>
-                )
-              })}
-            </div>
+            <Keyboard
+              ref={keyFeedback}
+              notes={notes}
+              frame={done ? undefined : now}
+              mode={mode}
+              demo={demo}
+              teacher={playback.keys}
+              held={gate.held}
+              bad={bad}
+              fire={fire}
+            />
             {hands && <Hands numbers={numbers} poses={poses} count={whites.length} />}
             {demo && held.length > 0 && (
               <div className="player-layer" aria-hidden="true">
@@ -896,6 +883,11 @@ function App() {
                   {online ? <Wifi /> : <WifiOff />}
                   {connection}
                 </div>
+                {roundTrip !== null && (
+                  <p>
+                    与 Mac 通信往返约 {roundTrip} ms，包含网络和两端处理时间，不含琴键扫描和屏幕显示。
+                  </p>
+                )}
                 <p>1. 用 USB 数据线把电子琴接到 Mac 并开机。</p>
                 <p>2. 打开 Mac 版琴伴，点击「连接 iPad」。</p>
                 <p>3. iPad 连入相同 Wi-Fi，用相机扫码。Mac 重启应用后请重新扫码。只在可信网络上使用。</p>

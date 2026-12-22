@@ -11,6 +11,10 @@
 
 ![琴伴简谱与虚拟手](docs/studio.png)
 
+## iPad 按键响应
+
+Mac 在独立队列转发 MIDI。网页收到消息立即更新对应的琴键，简谱、手势和伴奏独立更新。高分屏触控设备会限制玻璃手的渲染分辨率。点网页右上角的连接状态可查看最近一次与 Mac 的通信往返时间。该数值包含网络和两端处理时间，不包含电子琴扫描、屏幕刷新，也不能直接当作单向延迟。
+
 ## 慢速示范
 
 先选「左手」「右手」或「双手」，再点「示范」。单手示范只显示和播放所选声部，保留两次落键之间的休止。跟弹和节奏练习仍会自动代弹另一声部。
@@ -43,6 +47,7 @@ npm start
 - `npm run dev` 只启动 Vite，可调试触屏和页面，默认未配对。
 - `npm run mac` 构建网页，生成本机临时签名的 `mac/琴伴.app`。重新构建前请退出旧实例。
 - `npm test` 检查和弦、松键、重复音、指法、拍号和节奏判定。
+- `npm run test:latency` 模拟网页收到按键，分别统计跟弹和示范中的琴键 DOM 更新及下一次动画帧回调时间。该测试不包含硬件、真实 Wi-Fi 传输和屏幕实际显示时间。
 - `npm run test:teaching` 对运行中的练习室验证指尖位置、重复音的抬指动作、预备拍、节奏计分与重练。
 - `npm run test:bridge` 使用隔离的 Swift 测试程序和本机 Chrome 测试配对、拒绝无效密钥、双客户端、和弦等待、断开清键。先执行 `npm run build`，退出占用 8787、8788 的 App。
 - `npm run test:browser` 使用运行中的 App 和本机 Chrome 验证触屏输入、示范和导入。可用 `SAFARI=1 WEBKIT_PATH=/path/to/pw_run.sh npm run test:browser` 测试 Playwright WebKit。桌面 WebKit 无法覆盖 iPad 实机性能及 Wi-Fi 环境。

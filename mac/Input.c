@@ -6,6 +6,7 @@ static MIDIClientRef client;
 static MIDIPortRef port;
 static MIDIEndpointRef source;
 static Listener receive;
+static dispatch_queue_t delivery;
 static void visit(void *ctx, MIDITimeStamp time, MIDIUniversalMessage message) {
   if (message.type != kMIDIMessageTypeChannelVoice1)
     return;
@@ -14,7 +15,7 @@ static void visit(void *ctx, MIDITimeStamp time, MIDIUniversalMessage message) {
   int n = type == 11 ? cv.controlChange.index : cv.note.number;
   int v = type == 11 ? cv.controlChange.data : cv.note.velocity;
   if (type == 8 || type == 9 || type == 11)
-    dispatch_async(dispatch_get_main_queue(), ^{
+    dispatch_async(delivery, ^{
       receive(type, n, v);
     });
 }
@@ -24,7 +25,13 @@ void stopPiano(void) {
   source = 0;
 }
 int listenPiano(Listener callback) {
-  receive = callback;
+  // listenPiano runs on the main thread on every rescan. Set the callback
+  // only once, before opening the MIDI port, and preserve packet order.
+  if (!delivery) {
+    delivery = dispatch_queue_create("local.qinban.input",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    receive = callback;
+  }
   if (!client && MIDIClientCreate(CFSTR("Keys"), NULL, NULL, &client))
     return -1;
   if (!port && MIDIInputPortCreateWithProtocol(

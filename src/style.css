@@ -1269,3 +1269,7 @@ aside h3 {
     padding-block: 5px;
   }
 }
+
+.key:not(.l, .r, .played) .optional {
+  display: none;
+}

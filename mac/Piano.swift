@@ -48,12 +48,11 @@ final class Model: ObservableObject {
   @Published var status = 0
   @Published var range = 88
   var timer: Timer?
-  func deliver(_ t: Int, _ n: Int, _ v: Int) {
-    g.event(t, n, v)
-    Bridge.shared.notify(t, n, v)
-  }
   func scan() {
-    let result = Int(listenPiano { t, n, v in Model.shared.deliver(Int(t), Int(n), Int(v)) })
+    let result = Int(listenPiano { t, n, v in
+      Bridge.shared.notify(Int(t), Int(n), Int(v))
+      DispatchQueue.main.async { Model.shared.g.event(Int(t), Int(n), Int(v)) }
+    })
     if result != status {
       status = result
       g.clear()
@@ -126,7 +125,7 @@ struct Studio: View {
       HStack {
         Image(systemName: "pianokeys").foregroundColor(mint).font(.title)
         Text("琴伴").font(.title2.bold())
-        Text("  /  MIDI 练习室 · 0.5.1").foregroundStyle(.secondary)
+        Text("  /  MIDI 练习室 · 0.5.2").foregroundStyle(.secondary)
         Spacer()
         Button("网页版") { if let url = URL(string: bridge.local) { NSWorkspace.shared.open(url) } }
           .disabled(!bridge.ready)

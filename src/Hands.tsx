@@ -102,7 +102,9 @@ export function Hands({ poses, count, numbers }: { poses: Pose[]; count: number;
     let frame = 0
     const resize = () => {
       if (!el.clientWidth) return
-      const scale = Math.min(1.65, devicePixelRatio)
+      // Bound the fragment count for the glass shader on high-DPI tablets.
+      const maxScale = navigator.maxTouchPoints > 0 ? 1.1 : 1.65
+      const scale = Math.min(maxScale, devicePixelRatio)
       renderer.setPixelRatio(scale)
       renderer.setSize(el.clientWidth, el.clientHeight)
       for (const slot of slots)
@@ -134,14 +136,15 @@ export function Hands({ poses, count, numbers }: { poses: Pose[]; count: number;
         }
       })
       const begin = performance.now()
-      const duration = data.some((p) => p.pressed.some(Boolean)) ? 56 : 110
+      const duration = data.some((p) => p.pressed.some(Boolean)) ? 32 : 74
       const animate = () => {
         const t = Math.min(1, (performance.now() - begin) / duration)
         actions.forEach((f) => f?.(1 - (1 - t) ** 3))
         renderer.render(scene, camera)
         if (t < 1) frame = requestAnimationFrame(animate)
       }
-      animate()
+      // Skip the t=0 frame: it duplicates the previous expensive render.
+      frame = requestAnimationFrame(animate)
     }
     el.addEventListener('pose', update)
     resize()

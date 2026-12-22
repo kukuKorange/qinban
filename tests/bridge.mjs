@@ -34,6 +34,16 @@ try {
   ws.send(link.split('#')[1])
   await delay(250)
   assert.deepEqual(events[0], [0, 0, 0])
+  // Simulate a busy SwiftUI thread while the input queue delivers a chord.
+  s.stdin.write('busy\n')
+  assert.equal((await once(s.stdout, 'data'))[0].toString().trim(), 'busy')
+  const startBusy = performance.now()
+  const received = once(ws, 'message')
+  s.stdin.write('9 60 72\n8 60 0\n')
+  await received
+  const elapsed = performance.now() - startBusy
+  assert.ok(elapsed < 350, 'MIDI relay waited on the blocked main thread')
+  console.log('PASS: note arrived in ' + elapsed.toFixed(1) + ' ms during a 500 ms UI stall')
   browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
   const p = await browser.newPage({ viewport: { width: 1024, height: 768 } })
   await p.goto(link)
@@ -41,6 +51,9 @@ try {
   const send = (a) => s.stdin.write(a.join(' ') + '\n')
   send([0, 1, 0])
   await p.getByText('GENERAL Piano', { exact: true }).waitFor({ timeout: 2500 })
+  await p.locator('.connection').click()
+  await p.getByText(/与 Mac 通信往返约 [0-9]+ ms/).waitFor({ timeout: 3000 })
+  await p.getByTitle('关闭').click()
   await p.getByText('左手', { exact: true }).first().click()
   for (const n of [48, 52]) send([9, n, 74])
   await p.locator('.cue strong').getByText('G3', { exact: true }).waitFor({ timeout: 2500 })
