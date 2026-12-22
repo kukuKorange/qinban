@@ -1,3 +1,4 @@
+import { bindCoach, coachReply } from './coachApi'
 const pairingKey = 'qinban.pairing.v1'
 
 function remembered() {
@@ -45,6 +46,7 @@ export function subscribe(
     ws.send('ping')
   }
   function disconnect() {
+    bindCoach()
     const previous = ws
     ws = undefined
     previous?.close()
@@ -65,7 +67,12 @@ export function subscribe(
     s.onmessage = (e) => {
       if (closed || ws !== s) return
       last = Date.now()
-      const [type, n, v] = JSON.parse(e.data)
+      const packet = JSON.parse(e.data)
+      if (!Array.isArray(packet)) {
+        coachReply(packet)
+        return
+      }
+      const [type, n, v] = packet
       if (type === 1 && sent !== null) {
         onRoundTrip(Math.round(performance.now() - sent))
         sent = null
@@ -74,6 +81,7 @@ export function subscribe(
         if (!authenticated) {
           // Do not replace a working pairing with an unverified fragment.
           authenticated = true
+          bindCoach(s)
           attempts = 0
           let saved = false
           try {
@@ -144,6 +152,7 @@ export function subscribe(
   document.addEventListener('visibilitychange', resume)
   return () => {
     closed = true
+    bindCoach()
     clearTimeout(retry)
     clearInterval(timer)
     window.removeEventListener('online', resume)

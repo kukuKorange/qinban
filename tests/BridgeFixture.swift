@@ -4,7 +4,7 @@ import Foundation
 @main struct BridgeFixture {
   static func main() {
     let storage = ProcessInfo.processInfo.environment["TEST_PAIRING_FILE"].map { URL(fileURLWithPath: $0) }
-    let server = Bridge(pairingURL: storage)
+    let server = Bridge(pairingURL: storage, coach: MockCoach.service())
     server.start(
       root: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(
         ProcessInfo.processInfo.environment["TEST_WEB_ROOT"] ?? "dist"))

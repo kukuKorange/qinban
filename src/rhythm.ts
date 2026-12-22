@@ -1,13 +1,14 @@
 import type { Hit } from './duration.ts'
 import { required, type Song, type Hand } from './score.ts'
 export type Mark = '准拍' | '抢拍' | '拖拍' | '漏音' | '错音'
-export type Feedback = { mark: Mark; ms: number; note: number }
+export type Feedback = { frame?: number; mark: Mark; ms: number; note: number }
 export type Totals = Record<Mark, number>
 export function totals(): Totals {
   return { 准拍: 0, 抢拍: 0, 拖拍: 0, 漏音: 0, 错音: 0 }
 }
 type Attack = { frame: number; note: number; time: number; used: boolean }
 export class RhythmJudge {
+  onMiss?: (frame: number) => void
   targets: Attack[] = []
   totals = totals()
   pending = 0
@@ -42,6 +43,7 @@ export class RhythmJudge {
       const t = this.targets[this.pending++]
       if (!t.used) {
         this.totals.漏音++
+        this.onMiss?.(t.frame)
         result = { mark: '漏音', note: t.note, ms: 0 }
       }
     }
@@ -68,7 +70,7 @@ export class RhythmJudge {
     const diff = now - best.time
     const mark: Mark = Math.abs(diff) <= this.tolerance ? '准拍' : diff < 0 ? '抢拍' : '拖拍'
     this.totals[mark]++
-    return { mark, ms: Math.round(diff), note }
+    return { mark, ms: Math.round(diff), note, frame: best.frame }
   }
 }
 export function grid(song: Song, index: number, end: number, bpm: number, loopEnd?: number) {

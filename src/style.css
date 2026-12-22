@@ -1273,3 +1273,122 @@ aside h3 {
 .key:not(.l, .r, .played) .optional {
   display: none;
 }
+.tools .coach-open {
+  color: var(--mint);
+  font-weight: 600;
+}
+.coach-panel {
+  width: min(510px, 94vw);
+}
+.coach .take-title {
+  color: #acc4d0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.coach-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 16px 0 10px;
+}
+.coach-grid > div,
+.coach-empty {
+  background: #102330;
+  border: 1px solid #2d4653;
+  padding: 13px 15px;
+  border-radius: 12px;
+}
+.coach-grid small {
+  color: #abc1cf;
+  display: block;
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.coach-grid b {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.coach p {
+  margin: 8px 0;
+}
+.coach-bar {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  font-size: 13px;
+  border-bottom: 1px solid #344956;
+  padding: 9px 0;
+}
+.coach-bar svg {
+  color: var(--mint);
+  flex: none;
+  width: 16px;
+}
+.coach-bar span {
+  flex: 1;
+  font-size: 12px;
+  white-space: normal;
+  line-height: 1.65;
+  color: #bcd1dd;
+}
+.coach-advice {
+  margin-top: 18px;
+  background: linear-gradient(120deg, #1b4145, #18303c);
+  border: 1px solid #356163;
+  border-radius: 14px;
+  padding: 15px 16px;
+}
+.coach-advice h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--mint);
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+.coach-advice small {
+  margin-left: auto;
+  color: #a5bac6;
+  font-size: 11px;
+  font-weight: 400;
+}
+.coach-advice .import {
+  margin-top: 6px;
+}
+.teacher-text {
+  white-space: pre-wrap;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+@media (max-width: 580px) {
+  .tools .coach-open svg {
+    display: none;
+  }
+  .tools button {
+    padding: 0 2px;
+  }
+  .connection {
+    max-width: 92px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .coach-panel {
+    padding: 18px;
+  }
+}
+
+.drill {
+  background: #213c49;
+  border-left: 3px solid var(--mint);
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  border-radius: 0 8px 8px 0;
+}
+.drill strong {
+  color: var(--mint);
+  margin-right: 10px;
+}

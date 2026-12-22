@@ -1,3 +1,4 @@
+import type { PracticeLog } from './coach'
 import { useRef, useState, useEffect } from 'react'
 import { RhythmJudge, grid, totals, type Feedback, type Totals } from './rhythm'
 import { clockMs, play, silence, tick, unlock } from './link'
@@ -22,7 +23,7 @@ const initial: View = {
   round: 1,
   finished: false,
 }
-export function useRhythm() {
+export function useRhythm(log: PracticeLog) {
   const [view, set] = useState<View>(initial)
   const active = useRef(false),
     session = useRef(0),
@@ -69,6 +70,7 @@ export function useRhythm() {
     if (!j) return
     const feedback = j.press(n, clockMs() - zero.current)
     if (feedback) set((old) => ({ ...old, feedback, totals: { ...j.totals } }))
+    return feedback
   }
   async function begin(
     song: Song,
@@ -90,7 +92,12 @@ export function useRhythm() {
     locate(g.first)
     await unlock()
     if (session.current !== id) return
-    const make = () => new RhythmJudge(song, hand, g.first, end, g.origin, g.quarter)
+    const make = () => {
+      log.begin(song, hand, bpm, true)
+      const judge = new RhythmJudge(song, hand, g.first, end, g.origin, g.quarter)
+      judge.onMiss = (frame) => log.miss(frame)
+      return judge
+    }
     let j = make(),
       round = 1
     judge.current = j

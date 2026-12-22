@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  Sparkles,
   BookOpen,
   Check,
   ChevronDown,
@@ -32,6 +33,8 @@ import { useRhythm } from './useRhythm'
 import { HoldBars } from './HoldBars'
 import { spans } from './duration'
 import { useDemo } from './useDemo'
+import { PracticeLog, type Report } from './coach'
+import { CoachPanel } from './CoachPanel'
 import { BeatStrip } from './BeatStrip'
 import { practiceLibrary } from './library'
 import './style.css'
@@ -42,7 +45,7 @@ const choices = [
   ['both', '双手'],
   ['right', '右手'],
 ] as const
-const titles = { library: '我的曲库', settings: '练习设置', link: '连接电子琴' }
+const titles = { coach: 'AI 点评', library: '我的曲库', settings: '练习设置', link: '连接电子琴' }
 function App() {
   const [pairing, setPairing] = useState<{ token: string; saved: boolean } | null>(null)
   const [local, setLocal] = useState<Song[]>([])
@@ -66,7 +69,9 @@ function App() {
       })
     return () => controller.abort()
   }, [pairing])
-  const rhythm = useRhythm()
+  const [log] = useState(() => new PracticeLog())
+  const [report, setReport] = useState<Report | null>(null)
+  const rhythm = useRhythm(log)
   const timed = rhythm.view.active
   const [numbers, setNumbers] = useState(true)
   const [songs, setSongs] = useState(books),
@@ -133,6 +138,7 @@ function App() {
   rhythm.muted.current = !sound
   const online = connection === 'GENERAL Piano'
   function release() {
+    log.split()
     for (const n of gate.held) keyFeedback.current?.paint(n, false)
     gate.clear()
     setHeld([])
@@ -147,6 +153,7 @@ function App() {
     silence()
   }
   function seek(n: number) {
+    log.split()
     stop()
     gate.seek()
     current.current = n
@@ -161,16 +168,42 @@ function App() {
       setVelocity(v)
       if (touch && sound && !demoRef.current) play([n], 0.55)
     }
+    const at = performance.now()
+    const fresh = v > 0 && !gate.held.has(n)
+    if (!v) log.release(n, at)
     if (rhythm.active.current) {
-      if (v && !gate.held.has(n)) rhythm.press(n)
+      if (fresh) {
+        const feedback = rhythm.press(n)
+        if (feedback) {
+          const frame = feedback.frame ?? Math.min(i, last)
+          const span = timeline[frame].find((s) => s.frame === frame && s.note === n)
+          log.press(song, mode, tempo, frame, n, v, touch, at, feedback, span && span.until - span.from)
+        }
+      }
       if (!v) rhythm.release(n)
       gate.push(n, v > 0, [])
       setHeld([...gate.held].sort((a, b) => a - b))
       return
     }
+    if (fresh && need.length) {
+      const span = timeline[i].find((s) => s.frame === i && s.note === n)
+      log.press(
+        song,
+        mode,
+        tempo,
+        i,
+        n,
+        v,
+        touch,
+        at,
+        need.includes(n) ? '跟弹' : '错音',
+        span && span.until - span.from,
+      )
+    }
     const ok = gate.push(n, v > 0, need)
     setHeld([...gate.held].sort((a, b) => a - b))
     if (!ok) return
+    log.completeGroup()
     clearTimeout(contactTimer.current)
     setContact({ frame: i, notes: need })
     contactTimer.current = window.setTimeout(() => setContact(null), 55)
@@ -227,6 +260,7 @@ function App() {
   }, [])
   const loading = useRef<HTMLInputElement>(null)
   function select(s: Song) {
+    log.reset()
     seek(0)
     setSong(s)
     setTempo(s.bpm)
@@ -248,6 +282,7 @@ function App() {
     }
   }
   function switchHand(h: Hand) {
+    log.reset()
     const first = frames.findIndex((f) => required(f, h).length)
     if (first < 0) return
     setMode(h)
@@ -343,6 +378,10 @@ function App() {
   }
   function show(p: keyof typeof titles) {
     pauseAtTarget()
+    if (p === 'coach') {
+      setReport(log.report())
+      log.split()
+    }
     setPanel(p)
     setError('')
   }
@@ -481,6 +520,10 @@ function App() {
           琴伴 <small>QINBAN</small>
         </div>
         <div className="tools">
+          <button className="coach-open" onClick={() => show('coach')}>
+            <Sparkles />
+            AI 点评
+          </button>
           <button onClick={() => show('library')}>
             <BookOpen />
             曲库
@@ -777,13 +820,30 @@ function App() {
       </main>
       {panel && (
         <div className="shade" onClick={() => setPanel(null)}>
-          <aside onClick={(e) => e.stopPropagation()}>
+          <aside className={panel === 'coach' ? 'coach-panel' : ''} onClick={(e) => e.stopPropagation()}>
             <div className="modalhead">
               <h2>{titles[panel]}</h2>
               <button title="关闭" onClick={() => setPanel(null)}>
                 <X />
               </button>
             </div>
+            {panel === 'coach' && (
+              <CoachPanel
+                report={report}
+                log={log}
+                paired={!!pairing}
+                practice={(bar) => {
+                  const j = frames.findIndex(
+                    (f) => Math.floor(f.beat / song.beats) + 1 === bar && required(f, mode).length,
+                  )
+                  if (j < 0) return
+                  setSection([bar, bar])
+                  setRepeat(true)
+                  seek(j)
+                  setPanel(null)
+                }}
+              />
+            )}
             {panel === 'library' && (
               <>
                 {libraryStatus && <p>{libraryStatus}</p>}

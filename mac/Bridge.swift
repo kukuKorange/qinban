@@ -16,12 +16,14 @@ final class Bridge: ObservableObject {
   @Published private(set) var pairingWarning = ""
   @Published private(set) var host = ""
   @Published var useIP = false
+  private let coach: CoachService
   private let pairingURL: URL?
   private var secret: String
 
   // Only the installed app passes its own storage URL. Test bridges use
   // either a temporary directory or an in-memory pairing.
-  init(pairingURL: URL? = nil) {
+  init(pairingURL: URL? = nil, coach: CoachService = CoachService()) {
+    self.coach = coach
     self.pairingURL = pairingURL
     if let url = pairingURL, let data = try? Data(contentsOf: url),
       let value = UUID(uuidString: String(decoding: data, as: UTF8.self)) {
@@ -133,7 +135,7 @@ final class Bridge: ObservableObject {
       params.serviceClass = .responsiveData
       let ws = NWProtocolWebSocket.Options()
       ws.autoReplyPing = true
-      ws.maximumMessageSize = 512
+      ws.maximumMessageSize = 8192
       params.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
       servers = [try NWListener(using: .tcp, on: 8787), try NWListener(using: params, on: 8788)]
       for (index, server) in servers.enumerated() {
@@ -257,6 +259,14 @@ final class Bridge: ObservableObject {
         self.send(c, Data((self.online ? "[0,1,0]" : "[0,0,0]").utf8))
       } else if data == Data("ping".utf8) {
         self.send(c, Data("[1,0,0]".utf8))
+      } else if let input = try? JSONDecoder().decode(CoachRequest.self, from:data) {
+        self.coach.handle(input) { [weak self] result in
+          guard let self, let payload = try? JSONEncoder().encode(result) else { return }
+          self.io.async {
+            guard self.subscribers.contains(id), self.connections[id] === c else { return }
+            self.send(c, payload)
+          }
+        }
       }
       self.readMessage(id, c)
     }

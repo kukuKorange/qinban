@@ -1,6 +1,6 @@
 {
   "name": "qinban",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "private": true,
   "scripts": {
@@ -9,6 +9,7 @@
     "mac": "npm run build && bash mac/build.sh",
     "start": "npm run mac && open mac/琴伴.app",
     "test": "node --test tests/*.test.ts",
+    "test:coach": "bash tests/bridge.sh --coach",
     "test:pairing": "bash tests/bridge.sh --pairing",
     "test:bridge": "bash tests/bridge.sh",
     "test:browser": "node tests/browser.mjs",
