@@ -124,7 +124,7 @@ final class Bridge: ObservableObject {
     loadCatalog(root)
     if let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) {
       for case let file as URL in items
-      where ["js", "html", "css", "svg"].contains(file.pathExtension) {
+      where ["js", "html", "css", "svg", "webp"].contains(file.pathExtension) {
         files[String(file.path.dropFirst(root.path.count))] = file
       }
     }
@@ -221,7 +221,7 @@ final class Bridge: ObservableObject {
           ? "application/json"
           : [
             "html": "text/html; charset=utf-8", "css": "text/css", "js": "application/javascript",
-            "svg": "image/svg+xml",
+            "svg": "image/svg+xml", "webp": "image/webp",
           ][file?.pathExtension ?? ""] ?? "application/octet-stream"
         let status = body == nil ? "404 Not Found" : "200 OK"
         let header =

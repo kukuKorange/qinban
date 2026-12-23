@@ -153,7 +153,7 @@ struct Studio: View {
       HStack {
         Image(systemName: "pianokeys").foregroundColor(walnut).font(.title)
         Text("琴伴").font(.system(.title2, design: .serif).bold())
-        Text("  /  MIDI 练习室 · 0.8.1").foregroundStyle(.secondary)
+        Text("  /  MIDI 练习室 · 0.8.2").foregroundStyle(.secondary)
         Spacer()
         Button("AI 老师") { coach = true }.popover(isPresented: $coach) { CoachSettings() }
         Button("网页版") { if let url = URL(string: bridge.local) { NSWorkspace.shared.open(url) } }

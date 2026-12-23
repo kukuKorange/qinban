@@ -1,4 +1,4 @@
-// Local measurement from browser message dispatch to a key DOM update.
+// Measure DOM feedback and frame scheduling separately under a steady stream of input.
 // Excludes Wi-Fi, Core MIDI and physical screen scan-out.
 import { chromium, webkit } from 'playwright-core'
 import assert from 'node:assert/strict'
@@ -25,6 +25,16 @@ try {
   await p.goto((process.env.TEST_URL || 'http://127.0.0.1:8787/') + '#benchmark')
   await p.waitForFunction(() => window.synth && document.querySelector('.key'))
   await p.getByRole('button', { name: '右手', exact: true }).tap()
+  // Exercise the actual wood background. An absent texture would give a
+  // misleadingly good result if the Mac asset handler stopped serving it.
+  await p.evaluate(async () => {
+    const background = getComputedStyle(document.body).backgroundImage
+    const url = background.match(/url\("([^"]+\.webp)"\)/)?.[1]
+    if (!url) throw new Error('Expected the static classroom texture')
+    const texture = new Image()
+    texture.src = url
+    await texture.decode()
+  })
   await p.waitForTimeout(600)
   for (const demo of [false, true]) {
     if (demo) {
@@ -34,7 +44,10 @@ try {
     }
     const results = await p.evaluate(async (demo) => {
       const times = [],
-        frames = []
+        frames = [],
+        nextFrames = [],
+        pending = []
+      let deadline = performance.now() + 30
       const field = demo ? 'played' : 'active'
       for (let i = 0; i < 30; i++) {
         const note = demo
@@ -45,29 +58,34 @@ try {
             ][i]
         const key = document.querySelectorAll('.key')[note - 41]
         for (const v of [85, 0]) {
+          // Keep sending even if the renderer misses a frame. Waiting for
+          // each paint before the next message hides bursts of queued keys.
+          await new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - performance.now())))
           const start = performance.now()
-          await new Promise((resolve, reject) => {
-            const timeout = setTimeout(
-              () => reject(new Error('Missing update ' + note + ' velocity ' + v)),
-              2500,
-            )
-            const observer = new MutationObserver(() => {
-              if (key.classList.contains(field) !== !!v) return
-              clearTimeout(timeout)
-              observer.disconnect()
-              times.push(performance.now() - start)
+          deadline = Math.max(start, deadline) + 52
+          window.synth(note, v)
+          if (key.classList.contains(field) !== !!v) {
+            throw new Error('Missing immediate update ' + note + ' velocity ' + v)
+          }
+          times.push(performance.now() - start)
+          pending.push(
+            new Promise((resolve) => {
               requestAnimationFrame(() => {
                 frames.push(performance.now() - start)
-                resolve()
+                requestAnimationFrame(() => {
+                  nextFrames.push(performance.now() - start)
+                  resolve()
+                })
               })
-            })
-            observer.observe(key, { attributes: true })
-            window.synth(note, v)
-          })
-          await new Promise((done) => setTimeout(done, 32))
+            }),
+          )
         }
       }
-      return { times, frames }
+      await Promise.race([
+        Promise.all(pending),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('No frame after input')), 2500)),
+      ])
+      return { times, frames, nextFrames }
     }, demo)
     const stats = (nums) => {
       assert.equal(nums.length, 60)
@@ -82,7 +100,12 @@ try {
       stats(results.times),
       'next rAF',
       stats(results.frames),
+      'second rAF',
+      stats(results.nextFrames),
     )
+    // Catch major rendering stalls while tolerating slower headless hosts.
+    assert.ok(stats(results.frames)[0] < 50, 'Median wait for a frame reached 50 ms')
+    assert.ok(stats(results.nextFrames)[1] < 120, 'P95 wait for two frames reached 120 ms')
   }
 } finally {
   await browser.close()

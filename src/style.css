@@ -15,7 +15,8 @@
   --felt: #28604b;
   --left: #a5d5ff;
   --right: #8ce7bb;
-  --grain: url('./grain.svg');
+  /* Static texture only. The source SVG's noise filter stalls WebKit during play. */
+  --grain: url('./grain.webp');
   color: var(--ink);
   background: #f0d6b4;
   color-scheme: light;

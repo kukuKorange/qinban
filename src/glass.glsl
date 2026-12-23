@@ -61,20 +61,21 @@ void main(){
   vec3 r=reflect(vec3(0.,0.,-1.),n);
   // Long studio strip reflections across curved glass.
   float variation=.08*sin(2.2*p.x+1.75*p.y)+.04*sin(p.y*6.+p.x);
-  float cold=band(r.x+.86-.13*r.y+variation,.15)*.50+band(r.x-.89+.12*r.y,.22)*.51;
+  float strip=band(r.x+.86-.13*r.y+variation,.15)*.50+band(r.x-.89+.12*r.y,.22)*.51;
   float fine=band(r.x+.74-.13*r.y+variation,.024)*.61+band(r.x-.79-variation,.021)*.54;
   float top=band(r.y-.89,.16)*.47+band(r.y-.99,.04)*.58;
   float glint=pow(max(0.,dot(n,normalize(vec3(-.29,.56,.78)))),45.);
   float seam=band(n.z-.31,.09)*.45;
-  float spec=cold*.55+fine*.43+top*.66+glint*.52+seam;
-  vec3 color=vec3(.074,.113,.177)+vec3(.13,.18,.30)*(.45+.55*n.x);
-  color+=vec3(.42,.68,1.)*cold+vec3(.92,.97,1.)*(fine*.62+top*.86+glint*.64+seam);
-  color=mix(color,vec3(.9,.96,1.),min(1.,edge*1.8));
-  float a=.40+.58*edge+.41*spec;
+  float spec=strip*.55+fine*.43+top*.66+glint*.52+seam;
+  // Champagne glass: a lightly smoked core, honey reflections and ivory rim.
+  vec3 color=vec3(.215,.112,.048)+vec3(.35,.234,.122)*(.45+.55*n.x);
+  color+=vec3(.99,.68,.32)*strip+vec3(1.,.946,.80)*(fine*.62+top*.86+glint*.64+seam);
+  color=mix(color,vec3(.995,.924,.775),min(1.,edge*1.8));
+  float a=.365+.61*edge+.45*spec;
   float arc=band(p.y-1.37-.14*sin(p.x*3.2)-.18*p.x,.045);
   float gold=arc*band(p.x-.38,.61)+.44*band(p.y-1.4,.26)*band(p.x-.22,.7);
   color+=vec3(.55,.32,.12)*gold;
-  color+=vec3(.19,.25,.34)*band(p.x-.28+.24*p.y,.12)*band(p.y-1.05,1.05);
+  color+=vec3(.36,.235,.11)*band(p.x-.28+.24*p.y,.12)*band(p.y-1.05,1.05);
   // Fine recessed tendons under the transparent back of the hand.
   float tendon=0.;
   for(int i=1;i<5;i++){
@@ -83,14 +84,14 @@ void main(){
     float lane=mix(.48+float(i-2)*.13,root.x,t*t*.25+.75*t);
     tendon+=band(p.x-lane,.019)*smoothstep(.82,1.8,p.y)*(1.-smoothstep(2.7,3.55,p.y));
   }
-  color+=vec3(.18,.23,.30)*tendon;
+  color+=vec3(.30,.21,.12)*tendon;
   float heat=0.;
   for(int f=0;f<5;f++){
     vec3 tip=joints[f*4+3].xyz;
     float glow=length((p.xy-tip.xy)*vec2(1.,.65));
     heat+=lights[f]*(.96*band(glow,.41)+.30*band(glow,.84));
   }
-  color+=vec3(1.,.57,.17)*heat;
+  color+=vec3(.92,.42,.155)*heat;
   a+=.28*heat;
-  gl_FragColor=vec4(color,min(.99,a)*alpha);
+  gl_FragColor=vec4(clamp(color,0.,.998),min(.99,a)*alpha);
 }

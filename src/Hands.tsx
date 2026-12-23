@@ -103,7 +103,8 @@ export function Hands({ poses, count, numbers }: { poses: Pose[]; count: number;
     const resize = () => {
       if (!el.clientWidth) return
       // Bound the fragment count for the glass shader on high-DPI tablets.
-      const maxScale = navigator.maxTouchPoints > 0 ? 1.1 : 1.65
+      const touch = navigator.maxTouchPoints > 0 || window.matchMedia('(any-pointer: coarse)').matches
+      const maxScale = touch ? 1.1 : 1.65
       const scale = Math.min(maxScale, devicePixelRatio)
       renderer.setPixelRatio(scale)
       renderer.setSize(el.clientWidth, el.clientHeight)

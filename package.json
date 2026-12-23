@@ -1,10 +1,11 @@
 {
   "name": "qinban",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "vite",
+    "bake:grain": "node scripts/bake-grain.mjs",
     "build": "tsc --noEmit && vite build",
     "mac": "npm run build && bash mac/build.sh",
     "start": "npm run mac && open mac/琴伴.app",

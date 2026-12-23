@@ -15,7 +15,7 @@ cat > "$dest/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Keys</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>0.8.1</string>
+<key>CFBundleShortVersionString</key><string>0.8.2</string>
 <key>NSLocalNetworkUsageDescription</key><string>通过局域网向配对的 iPad 发送琴键和力度。</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
